@@ -1,0 +1,9 @@
+
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "veis-online",
+  "compatibility_date": "2026-11-30",
+  "assets": {
+    "directory": "."
+  }
+}
