@@ -1,10 +1,10 @@
-const CACHE_NAME = 'veis-pwa-v1';
+const CACHE_NAME = 'veis-pwa-v2';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
-  './icon-192.png',
-  './icon-512.png'
+  './icon.svg',
+  './logo.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -30,7 +30,6 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
-  // Network-first for Supabase API calls so feed, auth, and messages stay live
   if (event.request.url.includes('supabase.co')) {
     event.respondWith(
       fetch(event.request).catch(() => caches.match(event.request))
@@ -38,7 +37,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with cache fallback for HTML and static app shell files
   event.respondWith(
     fetch(event.request)
       .then((response) => {
