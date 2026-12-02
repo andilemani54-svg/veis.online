@@ -7154,6 +7154,10 @@
           e.preventDefault();
           if (!state.currentUser) return;
 
+          const form = e.target;
+          const submitButton = form.querySelector('button[type="submit"]');
+          if (submitButton?.disabled) return;
+
           const content = document.getElementById('postContentInput')?.value.trim() || '';
           const fileInput = document.getElementById('postMediaFile');
           const urlInput = document.getElementById('postMediaUrl')?.value.trim() || '';
@@ -7163,95 +7167,269 @@
             showToast('Please write text or attach a photo/video before publishing.');
             return;
           }
+
           const textModeration = moderateVEISText(content);
           if (!textModeration.allowed) {
             showModerationNotice(textModeration);
             return;
           }
 
-          let mediaType = 'none';
-          let mediaUrl = '';
-
-          if (file) {
-            mediaType = file.type.startsWith('video/') ? 'video' : 'image';
-            mediaUrl = await readFileAsDataUrl(file);
-          } else if (urlInput) {
-            mediaType = /\.(mp4|webm|ogg)(\?|$)/i.test(urlInput) ? 'video' : 'image';
-            mediaUrl = urlInput;
+          if (file && !(/^image\//i.test(file.type) || /^video\//i.test(file.type))) {
+            showToast('Please choose a valid image or video file.');
+            return;
+          }
+          const MAX_POST_MEDIA_BYTES = 100 * 1024 * 1024;
+          if (file && file.size > MAX_POST_MEDIA_BYTES) {
+            showToast('Photos and videos must be 100 MB or smaller.');
+            return;
+          }
+          if (urlInput && !/^https?:\/\//i.test(urlInput)) {
+            showToast('Please enter a valid media URL beginning with https:// or http://.');
+            return;
           }
 
           const isSponsored = !!document.getElementById('postIsSponsored')?.checked;
           const sponsoredCost = 500;
-          if (isSponsored && !deductVCoinCost(sponsoredCost)) {
-            showToast('A Sponsored Ad costs 500 V-Coins for 3 days. Please top up your wallet or publish as a regular post.');
-            return;
+
+          // Check affordability before uploading, but do not deduct until the post
+          // and its media have been saved successfully.
+          if (isSponsored) {
+            const availableCoins =
+              Math.max(0, Number(state.vCoinPurchased || 0)) +
+              Math.max(0, Number(getWithdrawableVCoinBalance() || 0));
+            if (availableCoins < sponsoredCost) {
+              showToast('A Sponsored Ad costs 500 V-Coins for 3 days. Please top up your wallet or publish as a regular post.');
+              return;
+            }
           }
+
           const isPromoted = isSponsored;
           const ctaLabel = isUserAdmin() ? (document.getElementById('postCtaLabel')?.value.trim() || '') : '';
           const ctaUrl = isUserAdmin() ? (document.getElementById('postCtaUrl')?.value.trim() || '') : '';
+          const mediaType = file
+            ? (file.type.startsWith('video/') ? 'video' : 'image')
+            : (urlInput ? (/\.(mp4|webm|ogg|mov|m4v)(\?|$)/i.test(urlInput) ? 'video' : 'image') : 'none');
 
-          const newPost = {
-            id: 'post-' + Date.now(),
-            authorId: state.currentUser.id,
-            authorName: state.currentUser.name,
-            authorInitials: state.currentUser.initials,
-            authorAvatar: state.currentUser.avatarUrl || '',
-            authorSubscription: state.currentUser.subscription || 'free',
-            authorIsMentor: isCurrentUserApprovedMentor(),
-            isBot: false,
-            date: 'Just now',
-            category: 'Posts',
-            isPromoted,
-            isSponsored,
-            sponsoredStartedAt: isSponsored ? Date.now() : null,
-            sponsoredUntil: isSponsored ? Date.now() + 3 * 24 * 60 * 60 * 1000 : null,
-            ctaLabel,
-            ctaUrl,
-            mediaType,
-            mediaUrl,
-            content,
-            likes: 0,
-            views: 0,
-            likedByMe: false,
-            comments: []
-          };
-
-          state.posts.unshift(newPost);
-          const postAlertCount = queueConnectionAlert('post', `${state.currentUser.name} shared a new post`, content.slice(0, 180), `#post-${newPost.id}`);
-          if (isSponsored) {
-            state.adCampaigns = state.adCampaigns || [];
-            state.adCampaigns.unshift({ id: 'camp-ad-' + Date.now(), postId: newPost.id, name: 'Sponsored Community Ad (3 Days)', duration: '3 Days', coins: sponsoredCost, status: 'Active', time: new Date().toLocaleDateString() });
-            recordLedgerEntry({ type: 'spend-ad', category: 'In-App Spend', label: 'Sponsored Community Ad (3 Days)', amount: sponsoredCost, direction: 'out', withdrawable: false, status: 'Active' });
+          if (submitButton) {
+            submitButton.disabled = true;
+            submitButton.dataset.originalText = submitButton.textContent || 'Publish';
+            submitButton.textContent = 'Publishing…';
           }
-          state.feedFilter = 'Posts';
-          saveState();
-          closeModal();
-          renderApp();
-          showToast((isSponsored ? 'Sponsored Ad published!' : 'Post published!') + (postAlertCount ? ` Connection alerts queued for ${postAlertCount} connection(s).` : ''));
-          if (!isSponsored) {
-            const justPublishedPostId = newPost.id;
-            const publishingUserId = state.currentUser.id;
-            window.setTimeout(() => {
-              const publishedPost = state.posts.find(p => p.id === justPublishedPostId);
-              if (publishedPost && state.currentUser?.id === publishingUserId && !publishedPost.isBoosted && !(publishedPost.boostExpiresAt > Date.now())) {
-                showBoostNudge(justPublishedPostId);
+
+          let uploadedObjectPath = '';
+          let insertedPostId = '';
+          let mediaUrl = urlInput;
+          let coinStateBeforeSpend = null;
+          let sponsoredCoinsDeducted = false;
+
+          try {
+            if (file) {
+              if (supabaseClient) {
+                const extensionByType = {
+                  'image/jpeg': 'jpg',
+                  'image/png': 'png',
+                  'image/webp': 'webp',
+                  'image/gif': 'gif',
+                  'image/avif': 'avif',
+                  'video/mp4': 'mp4',
+                  'video/webm': 'webm',
+                  'video/ogg': 'ogv',
+                  'video/quicktime': 'mov',
+                  'video/x-m4v': 'm4v'
+                };
+                const extension = extensionByType[file.type] ||
+                  (file.name.includes('.') ? file.name.split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '') : 'bin');
+                const uniqueId = window.crypto?.randomUUID
+                  ? window.crypto.randomUUID()
+                  : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+                uploadedObjectPath = `${state.currentUser.id}/${uniqueId}.${extension}`;
+
+                const { data: uploadData, error: uploadError } = await supabaseClient.storage
+                  .from('veis-community-post-media')
+                  .upload(uploadedObjectPath, file, {
+                    upsert: false,
+                    contentType: file.type || 'application/octet-stream',
+                    cacheControl: '3600'
+                  });
+                if (uploadError) throw uploadError;
+
+                const { data: publicData } = supabaseClient.storage
+                  .from('veis-community-post-media')
+                  .getPublicUrl(uploadData?.path || uploadedObjectPath);
+                mediaUrl = publicData?.publicUrl || '';
+                if (!mediaUrl) throw new Error('The media uploaded, but VEIS could not create its media URL.');
+              } else {
+                // Local/demo mode only. Supabase-backed posts use Storage URLs,
+                // never large data URLs in the posts table.
+                mediaUrl = await readFileAsDataUrl(file);
+                if (!mediaUrl) throw new Error('The selected media file could not be read.');
               }
-            }, 20000);
-          }
+            }
 
-          if (supabaseClient) {
-            supabaseClient.from('posts').insert({
+            const postId = 'post-' + Date.now();
+            const postPayload = {
               user_id: state.currentUser.id,
               author_name: state.currentUser.name,
               author_avatar: state.currentUser.avatarUrl || '',
               author_subscription: state.currentUser.subscription || 'free',
               content,
               media_type: mediaType,
-              media_url: mediaUrl.startsWith('data:') ? '' : mediaUrl,
+              media_url: mediaUrl,
               is_promoted: isPromoted,
               cta_label: ctaLabel,
               cta_url: ctaUrl
-            }).then(() => {}).catch(() => {});
+            };
+
+            let savedPostRow = null;
+            if (supabaseClient) {
+              const { data, error } = await supabaseClient
+                .from('posts')
+                .insert(postPayload)
+                .select()
+                .single();
+              if (error) throw error;
+              savedPostRow = data;
+              insertedPostId = data?.id || '';
+            }
+
+            // Preserve the existing V-Coin spend rules. A sponsored post can use
+            // purchased/earned coins as before; promotional signup coins are not
+            // made spendable here. No purchase or withdrawal functionality is enabled.
+            if (isSponsored) {
+              coinStateBeforeSpend = {
+                vCoinBalance: state.vCoinBalance,
+                vCoinPurchased: state.vCoinPurchased,
+                vCoinPromotional: state.vCoinPromotional,
+                vCoinEarned: state.vCoinEarned,
+                vCoinWithdrawn: state.vCoinWithdrawn,
+                vCoinSpent: state.vCoinSpent,
+                walletTransactions: Array.isArray(state.walletTransactions)
+                  ? state.walletTransactions.map(tx => ({ ...tx }))
+                  : state.walletTransactions
+              };
+            }
+            if (isSponsored && !deductVCoinCost(sponsoredCost)) {
+              if (insertedPostId && supabaseClient) {
+                await supabaseClient.from('posts').delete().eq('id', insertedPostId);
+                insertedPostId = '';
+              }
+              throw new Error('A Sponsored Ad costs 500 V-Coins for 3 days. Your available balance has changed; please try again.');
+            }
+            if (isSponsored) sponsoredCoinsDeducted = true;
+
+            const newPost = {
+              id: insertedPostId || postId,
+              authorId: state.currentUser.id,
+              authorName: state.currentUser.name,
+              authorInitials: state.currentUser.initials,
+              authorAvatar: state.currentUser.avatarUrl || '',
+              authorSubscription: state.currentUser.subscription || 'free',
+              authorIsMentor: isCurrentUserApprovedMentor(),
+              isBot: false,
+              date: 'Just now',
+              category: 'Posts',
+              isPromoted,
+              isSponsored,
+              sponsoredStartedAt: isSponsored ? Date.now() : null,
+              sponsoredUntil: isSponsored ? Date.now() + 3 * 24 * 60 * 60 * 1000 : null,
+              ctaLabel,
+              ctaUrl,
+              mediaType,
+              mediaUrl,
+              content,
+              likes: 0,
+              views: 0,
+              likedByMe: false,
+              comments: []
+            };
+
+            state.posts.unshift(newPost);
+            const postAlertCount = queueConnectionAlert(
+              'post',
+              `${state.currentUser.name} shared a new post`,
+              content.slice(0, 180),
+              `#post-${newPost.id}`
+            );
+
+            if (isSponsored) {
+              state.adCampaigns = state.adCampaigns || [];
+              state.adCampaigns.unshift({
+                id: 'camp-ad-' + Date.now(),
+                postId: newPost.id,
+                name: 'Sponsored Community Ad (3 Days)',
+                duration: '3 Days',
+                coins: sponsoredCost,
+                status: 'Active',
+                time: new Date().toLocaleDateString()
+              });
+              recordLedgerEntry({
+                type: 'spend-ad',
+                category: 'In-App Spend',
+                label: 'Sponsored Community Ad (3 Days)',
+                amount: sponsoredCost,
+                direction: 'out',
+                withdrawable: false,
+                status: 'Active'
+              });
+            }
+
+            state.feedFilter = 'Posts';
+            saveState();
+            closeModal();
+            renderApp();
+            showToast((isSponsored ? 'Sponsored Ad published!' : 'Post published!') +
+              (postAlertCount ? ` Connection alerts queued for ${postAlertCount} connection(s).` : ''));
+
+            if (!isSponsored) {
+              const justPublishedPostId = newPost.id;
+              const publishingUserId = state.currentUser.id;
+              window.setTimeout(() => {
+                const publishedPost = state.posts.find(p => p.id === justPublishedPostId);
+                if (publishedPost && state.currentUser?.id === publishingUserId &&
+                    !publishedPost.isBoosted && !(publishedPost.boostExpiresAt > Date.now())) {
+                  showBoostNudge(justPublishedPostId);
+                }
+              }, 20000);
+            }
+          } catch (error) {
+            console.error('VEIS post publishing failed:', error);
+
+            // If publishing fails after a sponsored-post deduction, restore the
+            // exact pre-publish wallet values and transaction list.
+            if (sponsoredCoinsDeducted && coinStateBeforeSpend) {
+              Object.assign(state, {
+                vCoinBalance: coinStateBeforeSpend.vCoinBalance,
+                vCoinPurchased: coinStateBeforeSpend.vCoinPurchased,
+                vCoinPromotional: coinStateBeforeSpend.vCoinPromotional,
+                vCoinEarned: coinStateBeforeSpend.vCoinEarned,
+                vCoinWithdrawn: coinStateBeforeSpend.vCoinWithdrawn,
+                vCoinSpent: coinStateBeforeSpend.vCoinSpent,
+                walletTransactions: coinStateBeforeSpend.walletTransactions
+              });
+              saveState();
+            }
+
+            // If the database insert failed after a Storage upload, remove the
+            // orphaned media object. This does not touch wallet or V-Coin data.
+            if (uploadedObjectPath && supabaseClient) {
+              const { error: cleanupError } = await supabaseClient.storage
+                .from('veis-community-post-media')
+                .remove([uploadedObjectPath]);
+              if (cleanupError) console.warn('Post media cleanup warning:', cleanupError.message);
+            }
+            if (insertedPostId && supabaseClient) {
+              const { error: postCleanupError } = await supabaseClient
+                .from('posts')
+                .delete()
+                .eq('id', insertedPostId);
+              if (postCleanupError) console.warn('Failed post cleanup warning:', postCleanupError.message);
+            }
+
+            showToast(error?.message || 'Could not publish your post. Please try again.');
+            if (submitButton) {
+              submitButton.disabled = false;
+              submitButton.textContent = submitButton.dataset.originalText || 'Publish';
+            }
           }
           return;
         }
