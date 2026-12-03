@@ -1811,13 +1811,13 @@
               });
           }
 
-          const { data: dbPosts } = await supabaseClient
+          const { data: dbPosts, error: dbPostsError } = await supabaseClient
             .from('posts')
             .select('*')
             .order('created_at', { ascending: false })
             .limit(50);
 
-          if (Array.isArray(dbPosts) {
+          if (!dbPostsError && Array.isArray(dbPosts)) {
             const mappedPosts = dbPosts.map(p => {
               const existing = state.posts.find(old => old.id === p.id);
               return {
