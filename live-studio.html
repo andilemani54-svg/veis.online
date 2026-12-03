@@ -44,105 +44,517 @@
 <script>
 (() => {
   'use strict';
+
   const CONFIG_KEY = 'veis-live-studio-config-v1';
   const defaultConfig = { supabaseUrl: '', supabaseAnonKey: '', tokenEndpoint: '' };
-  let config = { ...defaultConfig, ...JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}') };
-  let client = null, room = null, localMedia = null, mode = 'solo', activeSession = null, channel = null, pendingCamera = true, pendingMic = true;
   const $ = id => document.getElementById(id);
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-  const notify = message => { const el=$('toast'); el.textContent=message; el.classList.remove('hidden'); clearTimeout(notify.timer); notify.timer=setTimeout(()=>el.classList.add('hidden'),3600); };
-  const setStatus = message => { $('connectionStatus').textContent=message; };
+
+  let config = loadConfig();
+  let client = null;
+  let authSubscription = null;
+  let room = null;
+  let localMedia = null;
+  let mode = 'solo';
+  let activeSession = null;
+  let channel = null;
+  let pendingCamera = true;
+  let pendingMic = true;
+  let connecting = false;
+
+  function loadConfig() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}');
+      return { ...defaultConfig, ...(saved && typeof saved === 'object' ? saved : {}) };
+    } catch (error) {
+      console.warn('Could not read saved VEIS Live Studio setup:', error);
+      return { ...defaultConfig };
+    }
+  }
+
+  const notify = message => {
+    const el = $('toast');
+    el.textContent = message;
+    el.classList.remove('hidden');
+    clearTimeout(notify.timer);
+    notify.timer = setTimeout(() => el.classList.add('hidden'), 4200);
+  };
+  const setStatus = message => { $('connectionStatus').textContent = message; };
+
   function configureClient() {
-    if (!config.supabaseUrl || !config.supabaseAnonKey || !window.supabase?.createClient) { client=null; updateAuth(); return; }
-    try { client=window.supabase.createClient(config.supabaseUrl,config.supabaseAnonKey); updateAuth(); }
-    catch (error) { client=null; setStatus('Supabase setup is invalid: '+error.message); }
+    if (authSubscription?.unsubscribe) {
+      authSubscription.unsubscribe();
+      authSubscription = null;
+    }
+    client = null;
+
+    if (!config.supabaseUrl || !config.supabaseAnonKey || !window.supabase?.createClient) {
+      updateAuth();
+      return;
+    }
+
+    try {
+      client = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey);
+      const result = client.auth.onAuthStateChange(() => {
+        // Defer the session read to avoid doing Supabase work inside its auth callback.
+        Promise.resolve().then(updateAuth);
+      });
+      authSubscription = result?.data?.subscription || null;
+      updateAuth();
+    } catch (error) {
+      client = null;
+      setStatus('Supabase setup is invalid: ' + (error.message || error));
+      updateAuth();
+    }
   }
+
   async function updateAuth() {
-    if (!client) { $('authStatus').textContent='Setup required'; $('authButton').textContent='Sign in'; return; }
-    const {data}=await client.auth.getSession();
-    $('authStatus').textContent=data.session?.user?.email || 'Not signed in';
-    $('authButton').textContent=data.session ? 'Sign out' : 'Sign in';
+    if (!client) {
+      $('authStatus').textContent = 'Setup required';
+      $('authButton').textContent = 'Sign in';
+      return;
+    }
+    try {
+      const { data, error } = await client.auth.getSession();
+      if (error) throw error;
+      $('authStatus').textContent = data.session?.user?.email || 'Not signed in';
+      $('authButton').textContent = data.session ? 'Sign out' : 'Sign in';
+    } catch (error) {
+      console.error('Could not read VEIS sign-in status:', error);
+      $('authStatus').textContent = 'Auth unavailable';
+    }
   }
+
   function showConfig() {
-    $('modalRoot').innerHTML=`<div class="modal"><section class="panel"><div class="row" style="justify-content:space-between"><div><p class="status">ONE-TIME SETUP</p><h2 class="title">Connect VEIS services</h2></div><button class="btn" data-close type="button">Close</button></div><div class="banner">Use the public Supabase anon key, never a service-role key. LiveKit API credentials must stay in the token Edge Function secrets.</div><form id="configForm"><div class="field"><label>Supabase project URL</label><input name="supabaseUrl" type="url" required placeholder="https://your-project.supabase.co" value="${escapeHtml(config.supabaseUrl)}"></div><div class="field"><label>Supabase anon / publishable key</label><input name="supabaseAnonKey" required autocomplete="off" value="${escapeHtml(config.supabaseAnonKey)}"></div><div class="field"><label>Secure LiveKit token Edge Function URL</label><input name="tokenEndpoint" type="url" required placeholder="https://your-project.supabase.co/functions/v1/live-studio-token" value="${escapeHtml(config.tokenEndpoint)}"></div><button class="btn primary" type="submit">Save configuration</button></form></section></div>`;
+    $('modalRoot').innerHTML = `<div class="modal"><section class="panel"><div class="row" style="justify-content:space-between"><div><p class="status">ONE-TIME SETUP</p><h2 class="title">Connect VEIS services</h2></div><button class="btn" data-close type="button">Close</button></div><div class="banner">Use the public Supabase anon key, never a service-role key. LiveKit API credentials must stay in the token Edge Function secrets.</div><form id="configForm"><div class="field"><label>Supabase project URL</label><input name="supabaseUrl" type="url" required placeholder="https://your-project.supabase.co" value="${escapeHtml(config.supabaseUrl)}"></div><div class="field"><label>Supabase anon / publishable key</label><input name="supabaseAnonKey" required autocomplete="off" value="${escapeHtml(config.supabaseAnonKey)}"></div><div class="field"><label>Secure LiveKit token Edge Function URL</label><input name="tokenEndpoint" type="url" required placeholder="https://your-project.supabase.co/functions/v1/live-studio-token" value="${escapeHtml(config.tokenEndpoint)}"></div><button class="btn primary" type="submit">Save configuration</button></form></section></div>`;
   }
+
   function showAuth() {
     if (!client) { showConfig(); return; }
-    $('modalRoot').innerHTML=`<div class="modal"><section class="panel"><div class="row" style="justify-content:space-between"><h2 class="title">Sign in to VEIS</h2><button class="btn" data-close type="button">Close</button></div><form id="loginForm"><div class="field"><label>Email</label><input name="email" type="email" required autocomplete="email"></div><div class="field"><label>Password</label><input name="password" type="password" required autocomplete="current-password"></div><button class="btn primary" type="submit">Sign in</button></form><p class="small">Use your existing VEIS account credentials.</p></section></div>`;
+    $('modalRoot').innerHTML = `<div class="modal"><section class="panel"><div class="row" style="justify-content:space-between"><h2 class="title">Sign in to VEIS</h2><button class="btn" data-close type="button">Close</button></div><form id="loginForm"><div class="field"><label>Email</label><input name="email" type="email" required autocomplete="email"></div><div class="field"><label>Password</label><input name="password" type="password" required autocomplete="current-password"></div><button class="btn primary" type="submit">Sign in</button></form><p class="small">Use your existing VEIS account credentials.</p></section></div>`;
   }
+
+  function stopPreviewTracks() {
+    if (localMedia) {
+      localMedia.getTracks().forEach(track => {
+        try { track.stop(); } catch (error) { console.warn('Could not stop preview track:', error); }
+      });
+      localMedia = null;
+    }
+    const video = $('cameraPreview');
+    if (video) {
+      video.pause();
+      video.srcObject = null;
+      video.classList.add('hidden');
+    }
+    $('previewPlaceholder').classList.remove('hidden');
+  }
+
   async function startPreview() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      const message = 'Camera and microphone access requires HTTPS and a supported browser.';
+      notify(message);
+      setStatus(message);
+      return false;
+    }
+
+    // Release an earlier preview before requesting a fresh camera/microphone stream.
+    stopPreviewTracks();
     try {
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera and microphone access requires HTTPS and a supported browser.');
-      localMedia=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
-      $('cameraPreview').srcObject=localMedia; $('cameraPreview').classList.remove('hidden'); $('previewPlaceholder').classList.add('hidden');
-      pendingCamera=true; pendingMic=true; updateMediaButtons(); setStatus('Camera and microphone preview is ready.');
-    } catch (error) { notify(error.message || 'Could not access your camera.'); setStatus('Camera preview unavailable. Check browser permissions.'); }
+      localMedia = await navigator.mediaDevices.getUserMedia({
+        video: pendingCamera,
+        audio: pendingMic
+      });
+      const video = $('cameraPreview');
+      video.srcObject = localMedia;
+      video.classList.remove('hidden');
+      $('previewPlaceholder').classList.add('hidden');
+      await video.play().catch(() => {});
+      updateMediaButtons();
+      setStatus('Camera and microphone preview is ready.');
+      return true;
+    } catch (error) {
+      stopPreviewTracks();
+      const message = error?.name === 'NotAllowedError'
+        ? 'Camera or microphone permission was denied. Allow access in your browser settings and try again.'
+        : (error?.message || 'Could not access your camera and microphone.');
+      notify(message);
+      setStatus(message);
+      return false;
+    }
   }
-  function updateMediaButtons() { $('cameraButton').textContent=pendingCamera?'📷 Camera on':'📷 Camera off'; $('micButton').textContent=pendingMic?'🎙 Mic on':'🎙 Mic off'; $('cameraButton').setAttribute('aria-pressed',String(pendingCamera)); $('micButton').setAttribute('aria-pressed',String(pendingMic)); }
+
+  function updateMediaButtons() {
+    $('cameraButton').textContent = pendingCamera ? '📷 Camera on' : '📷 Camera off';
+    $('micButton').textContent = pendingMic ? '🎙 Mic on' : '🎙 Mic off';
+    $('cameraButton').setAttribute('aria-pressed', String(pendingCamera));
+    $('micButton').setAttribute('aria-pressed', String(pendingMic));
+  }
+
   function renderSpeakers() {
-    const guests=activeSession?.speakers || [];
-    $('stage').innerHTML=Array.from({length:Math.min(Number($('seatLimit').value)||4,9)},(_,i)=>{const s=guests[i];return `<div class="seat">${s?`<div><div class="avatar">${escapeHtml(s.initials||'V')}</div><strong>${escapeHtml(s.name||'VEIS member')}</strong><div class="small">${i===0?'Host':'Speaker'}</div>${i>0&&activeSession?.isHost?`<div class="speaker-controls"><button class="btn danger" data-remove="${escapeHtml(s.user_id)}" type="button">Remove</button></div>`:''}</div>`:`<div><div class="avatar" style="background:#334155">＋</div><span class="small">Open seat</span></div>`}</div>`}).join('');
-    $('speakers').innerHTML=guests.length?guests.map(s=>`<div class="request"><div><div class="request-name">${escapeHtml(s.name)}</div><div class="request-time">${escapeHtml(s.role||'Speaker')}</div></div>${activeSession?.isHost&&s.user_id!==activeSession.host_id?`<button class="btn danger" data-remove="${escapeHtml(s.user_id)}" type="button">Remove</button>`:''}</div>`).join(''):'<div class="empty">No approved speakers yet.</div>';
+    const guests = activeSession?.speakers || [];
+    const seatCount = Math.min(Number($('seatLimit').value) || 4, 9);
+    $('stage').innerHTML = Array.from({ length: seatCount }, (_, i) => {
+      const speaker = guests[i];
+      return `<div class="seat">${speaker
+        ? `<div><div class="avatar">${escapeHtml(speaker.initials || 'V')}</div><strong>${escapeHtml(speaker.name || 'VEIS member')}</strong><div class="small">${i === 0 ? 'Host' : 'Speaker'}</div>${i > 0 && activeSession?.isHost ? `<div class="speaker-controls"><button class="btn danger" data-remove="${escapeHtml(speaker.user_id)}" type="button">Remove</button></div>` : ''}</div>`
+        : '<div><div class="avatar" style="background:#334155">＋</div><span class="small">Open seat</span></div>'}</div>`;
+    }).join('');
+
+    $('speakers').innerHTML = guests.length
+      ? guests.map(speaker => `<div class="request"><div><div class="request-name">${escapeHtml(speaker.name || 'VEIS member')}</div><div class="request-time">${escapeHtml(speaker.role || 'Speaker')}</div></div>${activeSession?.isHost && speaker.user_id !== activeSession.host_id ? `<button class="btn danger" data-remove="${escapeHtml(speaker.user_id)}" type="button">Remove</button>` : ''}</div>`).join('')
+      : '<div class="empty">No approved speakers yet.</div>';
   }
+
   async function loadRequests() {
     if (!client || !activeSession) return;
-    const {data,error}=await client.from('live_stage_requests').select('id,user_id,display_name,created_at,status').eq('session_id',activeSession.id).eq('status','pending').order('created_at',{ascending:true});
-    if(error){$('requests').innerHTML='<div class="empty">Stage-request service is not configured. Apply the Live Studio database migration.</div>';return;}
-    const items=data||[]; $('requestCount').textContent=`${items.length} pending`;
-    $('requests').innerHTML=items.length?items.map(r=>`<div class="request"><div><div class="request-name">${escapeHtml(r.display_name||'VEIS member')}</div><div class="request-time">Requested ${new Date(r.created_at).toLocaleTimeString()}</div></div>${activeSession.isHost?`<div class="row"><button class="btn success" data-review="${escapeHtml(r.id)}" data-approve="true" type="button">Approve</button><button class="btn danger" data-review="${escapeHtml(r.id)}" data-approve="false" type="button">Decline</button></div>`:'<span class="small">Waiting for host</span>'}</div>`).join(''):'<div class="empty">No pending requests.</div>';
+    const { data, error } = await client.from('live_stage_requests')
+      .select('id,user_id,display_name,created_at,status')
+      .eq('session_id', activeSession.id)
+      .eq('status', 'pending')
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      $('requests').innerHTML = '<div class="empty">Stage-request service is unavailable. Check the Live Studio database tables and permissions.</div>';
+      console.error('Could not load stage requests:', error);
+      return;
+    }
+
+    const items = data || [];
+    $('requestCount').textContent = `${items.length} pending`;
+    $('requests').innerHTML = items.length
+      ? items.map(request => `<div class="request"><div><div class="request-name">${escapeHtml(request.display_name || 'VEIS member')}</div><div class="request-time">Requested ${new Date(request.created_at).toLocaleTimeString()}</div></div>${activeSession.isHost ? `<div class="row"><button class="btn success" data-review="${escapeHtml(request.id)}" data-approve="true" type="button">Approve</button><button class="btn danger" data-review="${escapeHtml(request.id)}" data-approve="false" type="button">Decline</button></div>` : '<span class="small">Waiting for host</span>'}</div>`).join('')
+      : '<div class="empty">No pending requests.</div>';
   }
+
+  async function disconnectRoom() {
+    if (room) {
+      const oldRoom = room;
+      room = null;
+      try { await oldRoom.disconnect(); } catch (error) { console.warn('LiveKit disconnect warning:', error); }
+    }
+    // Remove remote media elements left attached to the preview container.
+    document.querySelectorAll('#preview video:not(#cameraPreview), #preview audio').forEach(element => element.remove());
+  }
+
   async function connectSession(session, publish) {
-    if (!client || !config.tokenEndpoint) { notify('Complete Setup before joining a live room.'); return; }
-    if (!window.LivekitClient?.Room) { notify('LiveKit SDK did not load. Refresh and try again.'); return; }
-    const {data}=await client.auth.getSession(); if(!data.session){showAuth();return;}
-    const res=await fetch(config.tokenEndpoint,{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${data.session.access_token}`},body:JSON.stringify({sessionId:session.id})});
-    const token=await res.json().catch(()=>({})); if(!res.ok) throw new Error(token.error||`Token service returned ${res.status}`);
-    room=new window.LivekitClient.Room({adaptiveStream:true,dynacast:true});
-    room.on(window.LivekitClient.RoomEvent.TrackSubscribed,(track)=>{const el=track.attach();el.autoplay=true;el.playsInline=true;if(track.kind==='video'){el.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:cover';$('preview').appendChild(el);}else{el.style.display='none';document.body.appendChild(el);}});
-    room.on(window.LivekitClient.RoomEvent.TrackUnsubscribed,track=>track.detach().forEach(el=>el.remove()));
-    await room.connect(token.serverUrl,token.accessToken||token.token);
-    if(publish){await room.localParticipant.setCameraEnabled(pendingCamera);await room.localParticipant.setMicrophoneEnabled(pendingMic);}
-    $('screenButton').disabled=!publish; setStatus(publish?'Connected as presenter/speaker.':'Connected as audience.');
+    if (connecting) throw new Error('A LiveKit connection is already being established.');
+    if (!client || !config.tokenEndpoint) throw new Error('Complete Setup before joining a live room.');
+    if (!window.LivekitClient?.Room) throw new Error('LiveKit SDK did not load. Refresh the page and try again.');
+
+    connecting = true;
+    try {
+      const { data, error: sessionError } = await client.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!data.session) {
+        showAuth();
+        throw new Error('Please sign in before joining the live room.');
+      }
+
+      const response = await fetch(config.tokenEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${data.session.access_token}`,
+          'apikey': config.supabaseAnonKey
+        },
+        body: JSON.stringify({ sessionId: session.id })
+      });
+
+      const tokenData = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(tokenData.error || tokenData.message || `LiveKit token service returned HTTP ${response.status}.`);
+      }
+
+      const serverUrl = tokenData.serverUrl || tokenData.livekitUrl || tokenData.url;
+      const accessToken = tokenData.accessToken || tokenData.token;
+      if (!serverUrl || !accessToken) {
+        throw new Error('The token function response is missing serverUrl or accessToken. Check live-studio-token.');
+      }
+
+      await disconnectRoom();
+      const LiveKit = window.LivekitClient;
+      const newRoom = new LiveKit.Room({ adaptiveStream: true, dynacast: true });
+      room = newRoom;
+
+      newRoom.on(LiveKit.RoomEvent.TrackSubscribed, (track) => {
+        const element = track.attach();
+        element.autoplay = true;
+        element.playsInline = true;
+        if (track.kind === 'video') {
+          element.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover';
+          $('preview').appendChild(element);
+        } else {
+          element.style.display = 'none';
+          document.body.appendChild(element);
+        }
+      });
+      newRoom.on(LiveKit.RoomEvent.TrackUnsubscribed, track => {
+        track.detach().forEach(element => element.remove());
+      });
+      newRoom.on(LiveKit.RoomEvent.Disconnected, () => {
+        if (room === newRoom) {
+          room = null;
+          $('screenButton').disabled = true;
+          setStatus('Disconnected from the LiveKit room.');
+        }
+      });
+
+      await newRoom.connect(serverUrl, accessToken);
+
+      if (publish) {
+        // Stop browser preview tracks before LiveKit opens the camera and microphone.
+        stopPreviewTracks();
+        await newRoom.localParticipant.setCameraEnabled(Boolean(pendingCamera));
+        await newRoom.localParticipant.setMicrophoneEnabled(Boolean(pendingMic));
+      }
+
+      $('screenButton').disabled = !publish;
+      setStatus(publish ? 'Connected to LiveKit as presenter.' : 'Connected to the live audience.');
+      return true;
+    } catch (error) {
+      await disconnectRoom();
+      $('screenButton').disabled = true;
+      throw error;
+    } finally {
+      connecting = false;
+    }
   }
+
   async function startSession() {
-    if(!client){showConfig();return;} const {data:auth}=await client.auth.getSession(); if(!auth.session){showAuth();return;}
-    const title=$('titleInput').value.trim(); if(!title){$('titleInput').focus();notify('Add a title for this session.');return;}
-    if(!localMedia) await startPreview();
-    const startAt=$('scheduleAt').value?new Date($('scheduleAt').value).toISOString():null;
-    const {data,error}=await client.rpc('create_live_studio_session',{p_title:title,p_description:$('descriptionInput').value.trim(),p_mode:mode,p_max_speakers:mode==='solo'?1:Number($('seatLimit').value),p_scheduled_at:startAt});
-    if(error) throw new Error(error.message);
-    const created=Array.isArray(data)?data[0]:data; if(!created?.id) throw new Error('Session was created without an ID.');
-    activeSession={...created,isHost:true,speakers:created.speakers||[]}; $('liveBadge').classList.remove('hidden'); $('endButton').disabled=false; $('previewHeading').textContent=title; renderSpeakers();
-    if(!startAt){await connectSession(activeSession,true); if(channel) await client.removeChannel(channel); channel=client.channel(`live-studio-${activeSession.id}`).on('postgres_changes',{event:'*',schema:'public',table:'live_stage_requests',filter:`session_id=eq.${activeSession.id}`},loadRequests).subscribe(); await loadRequests();}
-    notify(startAt?'Webinar scheduled.':'You are live!'); setStatus(startAt?'Session scheduled.':'Broadcast online. Your stage is ready.');
+    if (!client) { showConfig(); return; }
+    const { data: auth, error: authError } = await client.auth.getSession();
+    if (authError) throw authError;
+    if (!auth.session) { showAuth(); return; }
+
+    const title = $('titleInput').value.trim();
+    if (!title) {
+      $('titleInput').focus();
+      notify('Add a title for this session.');
+      return;
+    }
+
+    const scheduleValue = $('scheduleAt').value;
+    const startAt = scheduleValue ? new Date(scheduleValue).toISOString() : null;
+    if (scheduleValue && Number.isNaN(new Date(scheduleValue).getTime())) {
+      throw new Error('The scheduled date and time are invalid.');
+    }
+
+    // For an immediate broadcast, confirm camera/microphone permission before creating the session.
+    if (!startAt && !localMedia) {
+      const previewReady = await startPreview();
+      if (!previewReady) throw new Error('Live Studio could not start because camera/microphone preview failed.');
+    }
+
+    const { data, error } = await client.rpc('create_live_studio_session', {
+      p_title: title,
+      p_description: $('descriptionInput').value.trim(),
+      p_mode: mode,
+      p_max_speakers: mode === 'solo' ? 1 : Number($('seatLimit').value),
+      p_scheduled_at: startAt
+    });
+    if (error) throw new Error(error.message);
+
+    const created = Array.isArray(data) ? data[0] : data;
+    if (!created?.id) throw new Error('The session creation function did not return a session ID.');
+
+    activeSession = { ...created, isHost: true, speakers: created.speakers || [] };
+    $('liveBadge').classList.toggle('hidden', Boolean(startAt));
+    $('endButton').disabled = false;
+    $('previewHeading').textContent = title;
+    renderSpeakers();
+
+    if (!startAt) {
+      try {
+        await connectSession(activeSession, true);
+      } catch (error) {
+        // The database row exists, so leave the session visible and allow the host to end it.
+        setStatus('Session created, but LiveKit connection failed: ' + (error.message || error));
+        throw error;
+      }
+
+      if (channel) await client.removeChannel(channel);
+      channel = client.channel(`live-studio-${activeSession.id}`)
+        .on('postgres_changes', {
+          event: '*',
+          schema: 'public',
+          table: 'live_stage_requests',
+          filter: `session_id=eq.${activeSession.id}`
+        }, loadRequests)
+        .subscribe();
+      await loadRequests();
+      notify('You are live. Your stage is ready.');
+      setStatus('Broadcast connected. Your stage is ready.');
+    } else {
+      notify('Webinar scheduled.');
+      setStatus('Session scheduled. It is not broadcasting yet.');
+    }
   }
+
   async function endSession() {
-    if(!activeSession)return; const {error}=await client.rpc('end_live_studio_session',{p_session_id:activeSession.id}); if(error)throw new Error(error.message);
-    if(room){await room.disconnect();room=null;} if(localMedia){localMedia.getTracks().forEach(t=>t.stop());localMedia=null;}
-    if(channel){await client.removeChannel(channel);channel=null;} $('liveBadge').classList.add('hidden');$('endButton').disabled=true;$('screenButton').disabled=true;activeSession=null;renderSpeakers();$('requests').innerHTML='<div class="empty">Broadcast ended.</div>';notify('Broadcast ended.');
+    if (!activeSession) return;
+    const sessionToEnd = activeSession;
+
+    // Always release local devices and the LiveKit room, even if the database update fails.
+    await disconnectRoom();
+    stopPreviewTracks();
+    if (channel) {
+      await client.removeChannel(channel);
+      channel = null;
+    }
+
+    const { error } = await client.rpc('end_live_studio_session', { p_session_id: sessionToEnd.id });
+    if (error) {
+      setStatus('Media stopped, but the database could not mark this session as ended: ' + error.message);
+      throw new Error('Your camera and LiveKit connection have been stopped, but Supabase rejected the end-session update. Check the RLS policy or end-session RPC.');
+    }
+
+    $('liveBadge').classList.add('hidden');
+    $('endButton').disabled = true;
+    $('screenButton').disabled = true;
+    activeSession = null;
+    renderSpeakers();
+    $('requests').innerHTML = '<div class="empty">Broadcast ended.</div>';
+    $('requestCount').textContent = '0 pending';
+    notify('Broadcast ended.');
+    setStatus('Broadcast ended. Camera and microphone are off.');
   }
-  async function requestJoin(sessionId) {const {error}=await client.rpc('request_live_stage',{p_session_id:sessionId});if(error)throw new Error(error.message);notify('Your request was sent to the host.');}
-  async function runAction(action) {try{await action();}catch(e){console.error(e);notify(e.message||'Something went wrong.');}}
-  document.addEventListener('click',e=>{
-    const close=e.target.closest('[data-close]');if(close){$('modalRoot').innerHTML='';return;}
-    if(e.target.classList.contains('modal')){$('modalRoot').innerHTML='';return;}
-    const tab=e.target.closest('[data-mode]');if(tab){mode=tab.dataset.mode;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===tab));$('modeBadge').textContent=mode==='solo'?'SOLO LIVE':mode==='group'?'GROUP LIVE':'WEBINAR';$('seatLimit').disabled=mode==='solo';return;}
-    const review=e.target.closest('[data-review]');if(review){runAction(async()=>{const {error}=await client.rpc('review_live_stage_request',{p_request_id:review.dataset.review,p_approve:review.dataset.approve==='true'});if(error)throw error;await loadRequests();notify(review.dataset.approve==='true'?'Speaker approved.':'Request declined.');});return;}
-    const remove=e.target.closest('[data-remove]');if(remove){runAction(async()=>{const {error}=await client.rpc('remove_live_stage_speaker',{p_session_id:activeSession.id,p_user_id:remove.dataset.remove});if(error)throw error;await refreshSession();});return;}
+
+  async function refreshSession() {
+    if (!activeSession) return;
+    const { data, error } = await client.from('live_studio_sessions')
+      .select('*').eq('id', activeSession.id).single();
+    if (error) throw error;
+    const { data: authData } = await client.auth.getSession();
+    activeSession = {
+      ...data,
+      isHost: data.host_id === authData.session?.user.id,
+      speakers: data.speakers || []
+    };
+    renderSpeakers();
+    await loadRequests();
+  }
+
+  async function runAction(action) {
+    try { await action(); }
+    catch (error) {
+      console.error(error);
+      notify(error.message || 'Something went wrong.');
+    }
+  }
+
+  document.addEventListener('click', event => {
+    const close = event.target.closest('[data-close]');
+    if (close) { $('modalRoot').innerHTML = ''; return; }
+    if (event.target.classList.contains('modal')) { $('modalRoot').innerHTML = ''; return; }
+
+    const tab = event.target.closest('[data-mode]');
+    if (tab) {
+      mode = tab.dataset.mode;
+      document.querySelectorAll('.tab').forEach(button => button.classList.toggle('active', button === tab));
+      $('modeBadge').textContent = mode === 'solo' ? 'SOLO LIVE' : mode === 'group' ? 'GROUP LIVE' : 'WEBINAR';
+      $('seatLimit').disabled = mode === 'solo';
+      return;
+    }
+
+    const review = event.target.closest('[data-review]');
+    if (review) {
+      runAction(async () => {
+        const { error } = await client.rpc('review_live_stage_request', {
+          p_request_id: review.dataset.review,
+          p_approve: review.dataset.approve === 'true'
+        });
+        if (error) throw error;
+        await loadRequests();
+        notify(review.dataset.approve === 'true' ? 'Speaker approved.' : 'Request declined.');
+      });
+      return;
+    }
+
+    const remove = event.target.closest('[data-remove]');
+    if (remove) {
+      runAction(async () => {
+        const { error } = await client.rpc('remove_live_stage_speaker', {
+          p_session_id: activeSession.id,
+          p_user_id: remove.dataset.remove
+        });
+        if (error) throw error;
+        await refreshSession();
+      });
+    }
   });
-  async function refreshSession(){const {data,error}=await client.from('live_studio_sessions').select('*').eq('id',activeSession.id).single();if(error)throw error;activeSession={...data,isHost:data.host_id===(await client.auth.getSession()).data.session?.user.id,speakers:data.speakers||[]};renderSpeakers();await loadRequests();}
-  $('configButton').addEventListener('click',showConfig); $('authButton').addEventListener('click',()=>runAction(async()=>{if(!client){showConfig();return;}const {data}=await client.auth.getSession();if(data.session)await client.auth.signOut();else showAuth();await updateAuth();}));
-  $('previewButton').addEventListener('click',()=>runAction(startPreview)); $('startButton').addEventListener('click',()=>runAction(startSession)); $('endButton').addEventListener('click',()=>runAction(endSession));
-  $('cameraButton').addEventListener('click',()=>{pendingCamera=!pendingCamera;localMedia?.getVideoTracks().forEach(t=>t.enabled=pendingCamera);if(room)runAction(()=>room.localParticipant.setCameraEnabled(pendingCamera));updateMediaButtons();});
-  $('micButton').addEventListener('click',()=>{pendingMic=!pendingMic;localMedia?.getAudioTracks().forEach(t=>t.enabled=pendingMic);if(room)runAction(()=>room.localParticipant.setMicrophoneEnabled(pendingMic));updateMediaButtons();});
-  $('screenButton').addEventListener('click',()=>runAction(async()=>{if(!room?.localParticipant?.setScreenShareEnabled)throw new Error('Join the live room before sharing.');await room.localParticipant.setScreenShareEnabled(true);}));
-  $('configForm')?.addEventListener('submit',()=>{});
-  document.addEventListener('submit',e=>{
-    if(e.target.id==='configForm'){e.preventDefault();config=Object.fromEntries(new FormData(e.target));localStorage.setItem(CONFIG_KEY,JSON.stringify(config));$('modalRoot').innerHTML='';configureClient();notify('Studio configuration saved.');setStatus('Connected to VEIS services. Sign in to start.');}
-    if(e.target.id==='loginForm'){e.preventDefault();runAction(async()=>{const f=new FormData(e.target);const {error}=await client.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)throw error;$('modalRoot').innerHTML='';await updateAuth();setStatus('Signed in. Ready to configure your broadcast.');});}
+
+  $('configButton').addEventListener('click', showConfig);
+  $('authButton').addEventListener('click', () => runAction(async () => {
+    if (!client) { showConfig(); return; }
+    const { data, error } = await client.auth.getSession();
+    if (error) throw error;
+    if (data.session) await client.auth.signOut();
+    else showAuth();
+    await updateAuth();
+  }));
+
+  $('previewButton').addEventListener('click', () => runAction(startPreview));
+  $('startButton').addEventListener('click', () => runAction(startSession));
+  $('endButton').addEventListener('click', () => runAction(endSession));
+
+  $('cameraButton').addEventListener('click', () => {
+    pendingCamera = !pendingCamera;
+    localMedia?.getVideoTracks().forEach(track => { track.enabled = pendingCamera; });
+    if (room) runAction(() => room.localParticipant.setCameraEnabled(pendingCamera));
+    updateMediaButtons();
   });
-  client?.auth.onAuthStateChange(()=>updateAuth()); configureClient(); updateMediaButtons(); renderSpeakers();
-  if(!config.supabaseUrl||!config.supabaseAnonKey||!config.tokenEndpoint)setTimeout(showConfig,250);
+
+  $('micButton').addEventListener('click', () => {
+    pendingMic = !pendingMic;
+    localMedia?.getAudioTracks().forEach(track => { track.enabled = pendingMic; });
+    if (room) runAction(() => room.localParticipant.setMicrophoneEnabled(pendingMic));
+    updateMediaButtons();
+  });
+
+  $('screenButton').addEventListener('click', () => runAction(async () => {
+    if (!room?.localParticipant?.setScreenShareEnabled) throw new Error('Join the live room before sharing your screen.');
+    await room.localParticipant.setScreenShareEnabled(true);
+  }));
+
+  document.addEventListener('submit', event => {
+    if (event.target.id === 'configForm') {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(event.target));
+      config = { ...defaultConfig, ...values };
+      try {
+        localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+      } catch (error) {
+        throw new Error('Could not save setup in this browser: ' + error.message);
+      }
+      $('modalRoot').innerHTML = '';
+      configureClient();
+      notify('Studio configuration saved.');
+      setStatus('VEIS services configured. Sign in to start a broadcast.');
+    }
+
+    if (event.target.id === 'loginForm') {
+      event.preventDefault();
+      runAction(async () => {
+        const form = new FormData(event.target);
+        const { error } = await client.auth.signInWithPassword({
+          email: form.get('email'),
+          password: form.get('password')
+        });
+        if (error) throw error;
+        $('modalRoot').innerHTML = '';
+        await updateAuth();
+        setStatus('Signed in. Ready to configure your broadcast.');
+      });
+    }
+  });
+
+  configureClient();
+  updateMediaButtons();
+  renderSpeakers();
+  if (!config.supabaseUrl || !config.supabaseAnonKey || !config.tokenEndpoint) {
+    setTimeout(showConfig, 250);
+  }
 })();
 </script>
 </body>
