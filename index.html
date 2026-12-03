@@ -6621,61 +6621,64 @@
           const post = state.posts.find(p => p.id === actionTarget.getAttribute('data-id'));
 
           if (!state.currentUser || !post) {
-             showToast('Please sign in to like a post.');
-         return;
-  }
-        const userId = state.currentUser.id;
-        const { data: existingLike, error: lookupError } = await supabaseClient
-    .from('post_likes')
-    .select('post_id')
-    .eq('post_id', post.id)
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (lookupError) {
-    console.error('Like lookup failed:', lookupError);
-    showToast('Could not check your like. Please try again.');
-    return;
-  }
-  if (existingLike) {
-    const { error } = await supabaseClient
-      .from('post_likes')
-      .delete()
-      .eq('post_id', post.id)
-      .eq('user_id', userId);
+            showToast('Please sign in to like a post.');
+            return;
+          }
 
-    if (error) {
-      console.error('Unlike failed:', error);
-      showToast('Could not remove your like.');
-      return;
-    }
-    post.likedByMe = false;
-    post.likes = Math.max(0, Number(post.likes || 0) - 1);
-  } else {
-    const { error } = await supabaseClient
-      .from('post_likes')
-      .insert({
-        post_id: post.id,
-        user_id: userId
-      });
-    if (error) {
-      console.error('Like failed:', error);
-      showToast('Could not save your like.');
-      return;
-    }
-    post.likedByMe = true;
-    post.likes = Number(post.likes || 0) + 1;
-  }
-  const { data: updatedPost, error: countError } = await supabaseClient
-    .from('posts')
-    .select('likes, likes_count')
-    .eq('id', post.id)
-    .maybeSingle();
+          // Keep demo/local posts usable without a database connection.
+          // Persist likes only when the post and Supabase client are available.
+          if (!supabaseClient || String(post.id).startsWith('post-')) {
+            post.likedByMe = !post.likedByMe;
+            post.likes = Math.max(0, Number(post.likes || 0) + (post.likedByMe ? 1 : -1));
+            saveState();
+            renderApp();
+            return;
+          }
 
-  if (!countError && updatedPost) {
-    post.likes = Number(updatedPost.likes_count ?? updatedPost.likes ?? post.likes);
-  }
-          saveState();
-          renderApp();
+          const userId = state.currentUser.id;
+          try {
+            const { data: existingLike, error: lookupError } = await supabaseClient
+              .from('post_likes')
+              .select('post_id')
+              .eq('post_id', post.id)
+              .eq('user_id', userId)
+              .maybeSingle();
+
+            if (lookupError) throw lookupError;
+
+            if (existingLike) {
+              const { error } = await supabaseClient
+                .from('post_likes')
+                .delete()
+                .eq('post_id', post.id)
+                .eq('user_id', userId);
+              if (error) throw error;
+              post.likedByMe = false;
+              post.likes = Math.max(0, Number(post.likes || 0) - 1);
+            } else {
+              const { error } = await supabaseClient
+                .from('post_likes')
+                .insert({ post_id: post.id, user_id: userId });
+              if (error) throw error;
+              post.likedByMe = true;
+              post.likes = Number(post.likes || 0) + 1;
+            }
+
+            const { data: updatedPost, error: countError } = await supabaseClient
+              .from('posts')
+              .select('likes, likes_count')
+              .eq('id', post.id)
+              .maybeSingle();
+
+            if (!countError && updatedPost) {
+              post.likes = Number(updatedPost.likes_count ?? updatedPost.likes ?? post.likes);
+            }
+
+            saveState();
+            renderApp();
+          } catch (likeError) {
+            console.error('VEIS like action failed:', likeError);
+            showToast(likeError?.message || 'Could not update your like. Please try again.');
           }
         } else if (action === 'toggle-save') {
           const id = actionTarget.getAttribute('data-id');
