@@ -6078,7 +6078,7 @@
         URL.revokeObjectURL(url);
       }
 
-      document.addEventListener('click', (e) => {
+      document.addEventListener('click', async (e) => {
         if (!e.target.closest('.veis-post-menu-wrap')) {
           document.querySelectorAll('.veis-post-menu').forEach(menu => menu.classList.add('hidden'));
           document.querySelectorAll('[data-action="toggle-post-menu"]').forEach(btn => btn.setAttribute('aria-expanded', 'false'));
