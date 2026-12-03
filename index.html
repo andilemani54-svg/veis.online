@@ -261,6 +261,21 @@
       overflow: visible !important;
       box-sizing: border-box;
     }
+    /* Keep sponsored feed cards compact and remove slots AdSense marks unfilled. */
+    .veis-feed-ad {
+      height: auto !important;
+      min-height: 0 !important;
+      max-height: none;
+    }
+    .veis-feed-ad ins.adsbygoogle {
+      display: block;
+      width: 100%;
+      min-height: 0;
+    }
+    .veis-feed-ad:has(ins.adsbygoogle[data-ad-status="unfilled"]) {
+      display: none !important;
+    }
+
     .veis-post-header,
     .veis-post-header > div,
     .veis-post-content,
@@ -2885,7 +2900,7 @@
                 <div class="space-y-4">
                   ${state.posts.map((p, i) => `
                     ${renderPostCard(p)}
-                    ${i === 2 ? renderFeedAd() : ''}
+                    ${(i + 1) % 4 === 0 ? renderFeedAd() : ''}
                   `).join('')}
                 </div>
               </section>
