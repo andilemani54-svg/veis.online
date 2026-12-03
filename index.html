@@ -16,6 +16,10 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- LiveKit browser SDK. The API secret must remain on the token server, never in this file. -->
   <script src="https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js"></script>
+  <!-- Google AdSense -->
+  <script async
+    src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1900116717235411"
+    crossorigin="anonymous"></script>
   <style>
     * { box-sizing: border-box; }
     .veis-post-text-collapsed { max-height: 8.25em; overflow: hidden; position: relative; }
@@ -2782,6 +2786,36 @@
         `;
       }
 
+      function renderFeedAd() {
+        return `
+          <div class="veis-feed-ad bg-white rounded-2xl border border-[#E6ECF5] p-3 w-full overflow-hidden">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-[#64748B] mb-2">
+              Sponsored
+            </div>
+            <ins class="adsbygoogle"
+                 style="display:block"
+                 data-ad-format="fluid"
+                 data-ad-layout-key="+2v+rn+1d-39+3g"
+                 data-ad-client="ca-pub-1900116717235411"
+                 data-ad-slot="9576096242"></ins>
+          </div>
+        `;
+      }
+
+      function activateFeedAds() {
+        const adSlots = document.querySelectorAll(
+          '#appViewContainer .veis-feed-ad ins.adsbygoogle:not([data-adsbygoogle-status])'
+        );
+
+        adSlots.forEach((slot) => {
+          try {
+            (window.adsbygoogle = window.adsbygoogle || []).push({});
+          } catch (error) {
+            console.warn('VEIS feed ad could not load:', error);
+          }
+        });
+      }
+
       function renderHomeView() {
         const isLoggedIn = !!state.currentUser;
         const firstName = isLoggedIn ? state.currentUser.name : 'Entrepreneur';
@@ -2849,7 +2883,10 @@
                 </div>
 
                 <div class="space-y-4">
-                  ${state.posts.map(p => renderPostCard(p)).join('')}
+                  ${state.posts.map((p, i) => `
+                    ${renderPostCard(p)}
+                    ${i === 2 ? renderFeedAd() : ''}
+                  `).join('')}
                 </div>
               </section>
             </div>
@@ -4907,7 +4944,10 @@
         if (route === 'business-library' && !window.__veisBusinessLibraryLoaded && !window.__veisBusinessLibraryLoading) {
           window.setTimeout(() => loadBusinessLibrary(), 0);
         }
-        if (route === 'home') container.innerHTML = renderHomeView();
+        if (route === 'home') {
+          container.innerHTML = renderHomeView();
+          activateFeedAds();
+        }
         else if (route === 'live') container.innerHTML = renderLiveDestinationView();
         else if (route === 'profile') container.innerHTML = renderProfileView(state.routeParam);
         else if (route === 'connect') container.innerHTML = renderConnectView();
