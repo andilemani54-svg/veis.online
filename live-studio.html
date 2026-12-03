@@ -1,19 +1,15 @@
-
 async function connectSession(session, publish) {
   if (!client || !config.tokenEndpoint) {
     throw new Error('Complete Setup before joining a live room.');
   }
-
   if (!window.LivekitClient?.Room) {
     throw new Error('LiveKit SDK did not load. Refresh and try again.');
   }
-
   const { data } = await client.auth.getSession();
   if (!data.session) {
     showAuth();
     throw new Error('Please sign in before starting Live.');
   }
-
   const res = await fetch(config.tokenEndpoint, {
     method: 'POST',
     headers: {
@@ -32,12 +28,10 @@ async function connectSession(session, publish) {
   if (!token.serverUrl || !accessToken) {
     throw new Error('LiveKit did not return a server URL and access token.');
   }
-
   room = new window.LivekitClient.Room({
     adaptiveStream: true,
     dynacast: true
   });
-
   room.on(window.LivekitClient.RoomEvent.TrackSubscribed, track => {
     const el = track.attach();
     el.autoplay = true;
@@ -52,24 +46,19 @@ async function connectSession(session, publish) {
       document.body.appendChild(el);
     }
   });
-
   room.on(window.LivekitClient.RoomEvent.TrackUnsubscribed, track => {
     track.detach().forEach(el => el.remove());
   });
-
   await room.connect(token.serverUrl, accessToken);
-
   if (publish) {
     // Release preview devices before LiveKit opens the camera and microphone.
     if (localMedia) {
       localMedia.getTracks().forEach(track => track.stop());
       localMedia = null;
     }
-
     $('cameraPreview').srcObject = null;
     $('cameraPreview').classList.add('hidden');
     $('previewPlaceholder').classList.remove('hidden');
-
     await room.localParticipant.setCameraEnabled(pendingCamera);
     await room.localParticipant.setMicrophoneEnabled(pendingMic);
   }
