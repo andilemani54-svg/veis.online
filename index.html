@@ -1830,41 +1830,69 @@
               });
           }
 
-          const { data: dbPosts, error: dbPostsError } = await supabaseClient
-            .from('posts')
-            .select('*')
-            .order('created_at', { ascending: false })
-            .limit(50);
+          // Get the personalized post order from Supabase.
+// If ranking is unavailable, fall back to newest posts.
+const { data: rankedRows, error: rankingError } = await supabaseClient
+  .rpc('veis_ranked_feed_ids', {
+    p_limit: 50,
+    p_offset: 0
+  });
 
-          if (!dbPostsError && Array.isArray(dbPosts)) {
-            const mappedPosts = dbPosts.map(p => {
-              const existing = state.posts.find(old => old.id === p.id);
-              return {
-                id: p.id,
-                authorId: p.user_id || 'member',
-                authorName: p.author_name || 'VEIS Member',
-                authorInitials: getInitials(p.author_name || 'VM'),
-                authorAvatar: p.author_avatar || '',
-                authorSubscription: p.author_subscription || 'free',
-                isBot: !!p.is_bot,
-                date: p.created_at ? new Date(p.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Recent',
-                category: 'Posts',
-                isPromoted: !!p.is_promoted,
-                isSponsored: !!p.is_promoted || !!existing?.isSponsored,
-                isBoosted: !!existing?.isBoosted,
-                ctaLabel: p.cta_label || '',
-                ctaUrl: p.cta_url || '',
-                mediaType: p.media_type || 'none',
-                mediaUrl: p.media_url || '',
-                content: p.content || '',
-                likes: p.likes || 0,
-                views: Math.max(Number(p.views_count || p.views || 0), Number(existing?.views || 0)),
-                likedByMe: existing?.likedByMe || false,
-                comments: existing?.comments || []
-              };
-            });
-            const botPosts = state.posts.filter(p => p.isBot);
-            state.posts = [...mappedPosts, ...botPosts];
+const rankedPostIds = !rankingError && Array.isArray(rankedRows)
+  ? rankedRows.map(row => row.post_id).filter(Boolean)
+  : [];
+
+let postsQuery = supabaseClient
+  .from('posts')
+  .select('*');
+
+if (rankedPostIds.length) {
+  postsQuery = postsQuery.in('id', rankedPostIds);
+} else {
+  postsQuery = postsQuery
+    .order('created_at', { ascending: false })
+    .limit(50);
+}
+
+const { data: fetchedDbPosts, error: dbPostsError } = await postsQuery;
+
+// Restore the exact ranking order after fetching the posts.
+const dbPosts = rankedPostIds.length && Array.isArray(fetchedDbPosts)
+  ? [...fetchedDbPosts].sort(
+      (a, b) => rankedPostIds.indexOf(a.id) - rankedPostIds.indexOf(b.id)
+    )
+  : fetchedDbPosts;
+
+if (!dbPostsError && Array.isArray(dbPosts)) {
+  const mappedPosts = dbPosts.map(p => {
+    const existing = state.posts.find(old => old.id === p.id);
+    return {
+      id: p.id,
+      authorId: p.user_id || 'member',
+      authorName: p.author_name || 'VEIS Member',
+      authorInitials: getInitials(p.author_name || 'VM'),
+      authorAvatar: p.author_avatar || '',
+      authorSubscription: p.author_subscription || 'free',
+      isBot: !!p.is_bot,
+      date: p.created_at ? new Date(p.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Recent',
+      category: 'Posts',
+      isPromoted: !!p.is_promoted,
+      isSponsored: !!p.is_promoted || !!existing?.isSponsored,
+      isBoosted: !!existing?.isBoosted,
+      ctaLabel: p.cta_label || '',
+      ctaUrl: p.cta_url || '',
+      mediaType: p.media_type || 'none',
+      mediaUrl: p.media_url || '',
+      content: p.content || '',
+      likes: p.likes || 0,
+      views: Math.max(Number(p.views_count || p.views || 0), Number(existing?.views || 0)),
+      likedByMe: existing?.likedByMe || false,
+      comments: existing?.comments || []
+    };
+  });
+
+  const botPosts = state.posts.filter(p => p.isBot);
+  state.posts = [...mappedPosts, ...botPosts];
           }
 
           syncCelebrationNotifications();
