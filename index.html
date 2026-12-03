@@ -1817,7 +1817,7 @@
             .order('created_at', { ascending: false })
             .limit(50);
 
-          if (Array.isArray(dbPosts) && dbPosts.length > 0) {
+          if (Array.isArray(dbPosts) {
             const mappedPosts = dbPosts.map(p => {
               const existing = state.posts.find(old => old.id === p.id);
               return {
