@@ -6788,11 +6788,44 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         } else if (action === 'delete-post') {
           const id = actionTarget.getAttribute('data-id');
           const post = state.posts.find(p => p.id === id);
-          if (!post || !state.currentUser || post.authorId !== state.currentUser.id) { showToast('Only the post owner can delete this post.'); return; }
-          if (!confirm('Delete this post permanently from this VEIS feed?')) return;
-          state.posts = state.posts.filter(p => p.id !== id);
-          state.savedIds = (state.savedIds || []).filter(x => x !== id);
-          saveState(); renderApp(); showToast('Your post has been deleted.');
+
+          if (!post || !state.currentUser || post.authorId !== state.currentUser.id) {
+            showToast('Only the post owner can delete this post.');
+            return;
+          }
+
+          if (!confirm('Delete this post permanently from VEIS?')) return;
+
+          if (!supabaseClient || String(id).startsWith('post-')) {
+            showToast('This post is not connected to a database record.');
+            return;
+          }
+
+          try {
+            const { data: deletedRows, error: deleteError } = await supabaseClient
+              .from('posts')
+              .delete()
+              .eq('id', id)
+              .select('id');
+
+            if (deleteError) throw deleteError;
+
+            if (!deletedRows || deletedRows.length === 0) {
+              throw new Error('Supabase did not delete this post. Check ownership and permissions.');
+            }
+
+            state.posts = state.posts.filter(p => p.id !== id);
+            state.savedIds = (state.savedIds || []).filter(x => x !== id);
+
+            saveState();
+            renderApp();
+
+            showToast('Your post has been permanently deleted.');
+
+          } catch (error) {
+            console.error('VEIS post deletion failed:', error);
+            showToast(error.message || 'Could not delete your post.');
+          }
         } else if (action === 'boost-post') {
           document.getElementById('veisBoostNudge')?.remove();
           window.clearTimeout(window.__veisBoostNudgeTimer);
