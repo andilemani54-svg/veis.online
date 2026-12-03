@@ -6618,13 +6618,74 @@
           saveState();
           renderApp();
         } else if (action === 'toggle-like') {
-          const post = state.posts.find(p => p.id === actionTarget.getAttribute('data-id'));
-          if (post) {
-            post.likedByMe = !post.likedByMe;
-            post.likes = Math.max(0, (post.likes || 0) + (post.likedByMe ? 1 : -1));
-            recordQualifiedPostView(post);
-            saveState();
-            renderApp();
+  const post = state.posts.find(p => p.id === actionTarget.getAttribute('data-id'));
+
+  if (!state.currentUser || !post) {
+    showToast('Please sign in to like a post.');
+    return;
+  }
+
+  const userId = state.currentUser.id;
+
+  const { data: existingLike, error: lookupError } = await supabaseClient
+    .from('post_likes')
+    .select('post_id')
+    .eq('post_id', post.id)
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (lookupError) {
+    console.error('Like lookup failed:', lookupError);
+    showToast('Could not check your like. Please try again.');
+    return;
+  }
+
+  if (existingLike) {
+    const { error } = await supabaseClient
+      .from('post_likes')
+      .delete()
+      .eq('post_id', post.id)
+      .eq('user_id', userId);
+
+    if (error) {
+      console.error('Unlike failed:', error);
+      showToast('Could not remove your like.');
+      return;
+    }
+
+    post.likedByMe = false;
+    post.likes = Math.max(0, Number(post.likes || 0) - 1);
+  } else {
+    const { error } = await supabaseClient
+      .from('post_likes')
+      .insert({
+        post_id: post.id,
+        user_id: userId
+      });
+
+    if (error) {
+      console.error('Like failed:', error);
+      showToast('Could not save your like.');
+      return;
+    }
+
+    post.likedByMe = true;
+    post.likes = Number(post.likes || 0) + 1;
+  }
+
+  const { data: updatedPost, error: countError } = await supabaseClient
+    .from('posts')
+    .select('likes, likes_count')
+    .eq('id', post.id)
+    .maybeSingle();
+
+  if (!countError && updatedPost) {
+    post.likes = Number(updatedPost.likes_count ?? updatedPost.likes ?? post.likes);
+  }
+
+  saveState();
+  renderApp();
+}
           }
         } else if (action === 'toggle-save') {
           const id = actionTarget.getAttribute('data-id');
