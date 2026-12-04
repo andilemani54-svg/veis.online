@@ -4469,11 +4469,14 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                       <h2 class="text-base font-extrabold text-[#0F172A] mt-1">${escapeHtml(g.name)}</h2>
                       <p class="text-xs text-[#475569] mt-2 leading-relaxed">${escapeHtml(g.description)}</p>
                     </div>
-                    <button type="button" data-action="toggle-group" data-id="${escapeHtml(g.id)}" class="mt-4 w-full py-2 rounded-xl text-xs font-bold transition ${
-                      g.joined ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-[#2255D6] text-white hover:bg-[#1B46B8]'
-                    }">
-                      ${g.joined ? 'Joined Group ✓' : 'Join Group'}
-                    </button>
+                    <div class="mt-4 grid grid-cols-2 gap-2">
+                      <button type="button" data-action="open-group-detail" data-id="${escapeHtml(g.id)}" class="py-2 rounded-xl border border-[#DCE5F2] text-[#2255D6] hover:bg-[#EFF6FF] text-xs font-bold transition">View Group</button>
+                      <button type="button" data-action="toggle-group" data-id="${escapeHtml(g.id)}" class="py-2 rounded-xl text-xs font-bold transition ${
+                        g.joined ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : g.pending ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-[#2255D6] text-white hover:bg-[#1B46B8]'
+                      }">
+                        ${g.joined ? 'Joined ✓' : g.pending ? 'Request Pending' : 'Join Group'}
+                      </button>
+                    </div>
                   </div>
                 `).join('')}
               </div>
@@ -5000,7 +5003,19 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         if (route === 'business-library' && !window.__veisBusinessLibraryLoaded && !window.__veisBusinessLibraryLoading) {
           window.setTimeout(() => loadBusinessLibrary(), 0);
         }
-        if (route === 'home') {
+        if (route === 'group-detail') {
+          container.innerHTML = renderVEISGroupDetail();
+          const groupId = state.routeParam;
+          const detail = window.__veisGroupDetail;
+          if (groupId && String(detail?.group?.id || detail?.groupId || '') !== String(groupId) && window.__veisGroupDetailLoadingId !== groupId) {
+            window.setTimeout(async () => {
+              if (state.currentRoute !== 'group-detail' || String(state.routeParam) !== String(groupId)) return;
+              if (!state.groups?.some(group => String(group.id) === String(groupId))) await loadVEISGroups();
+              await loadVEISGroupDetail(groupId);
+            }, 0);
+          }
+        }
+        else if (route === 'home') {
           container.innerHTML = renderHomeView();
           activateFeedAds();
         }
@@ -5544,6 +5559,158 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         } catch (error) {
           console.error('VEIS Groups loading failed:', error);
           showToast('Groups could not be loaded. Please refresh.');
+        }
+      }
+
+      // Group detail view state is kept separately from the group directory.
+      window.__veisGroupDetail = window.__veisGroupDetail || null;
+      window.__veisGroupDetailLoadingId = window.__veisGroupDetailLoadingId || null;
+
+      async function loadVEISGroupDetail(groupId) {
+        if (!groupId || !supabaseClient) return;
+        if (window.__veisGroupDetailLoadingId === groupId) return;
+        window.__veisGroupDetailLoadingId = groupId;
+        window.__veisGroupDetail = { loading: true, groupId };
+        if (state.currentRoute === 'group-detail' && String(state.routeParam) === String(groupId)) {
+          const container = document.getElementById('appViewContainer');
+          if (container) container.innerHTML = renderVEISGroupDetail();
+        }
+
+        try {
+          const { data: group, error: groupError } = await supabaseClient
+            .from('veis_groups')
+            .select('*')
+            .eq('id', groupId)
+            .single();
+          if (groupError) throw groupError;
+
+          const [membersResult, postsResult] = await Promise.all([
+            supabaseClient.rpc('veis_get_group_members', { p_group_id: groupId }),
+            supabaseClient.rpc('veis_get_group_posts', { p_group_id: groupId })
+          ]);
+          if (membersResult.error) throw membersResult.error;
+          if (postsResult.error) throw postsResult.error;
+
+          window.__veisGroupDetail = {
+            loading: false,
+            group,
+            members: Array.isArray(membersResult.data) ? membersResult.data : [],
+            posts: Array.isArray(postsResult.data) ? postsResult.data : []
+          };
+        } catch (error) {
+          console.error('VEIS group detail loading failed:', error);
+          window.__veisGroupDetail = { loading: false, error: error.message || 'Could not load this group.', groupId };
+        } finally {
+          window.__veisGroupDetailLoadingId = null;
+          if (state.currentRoute === 'group-detail' && String(state.routeParam) === String(groupId)) {
+            const container = document.getElementById('appViewContainer');
+            if (container) container.innerHTML = renderVEISGroupDetail();
+            observeVisiblePostCards();
+          }
+        }
+      }
+
+      function renderVEISGroupDetail() {
+        const detail = window.__veisGroupDetail;
+        if (!detail || detail.loading || String(detail.groupId || detail.group?.id || '') !== String(state.routeParam || '')) {
+          return `<div class="max-w-4xl mx-auto bg-white rounded-2xl border border-[#E6ECF5] p-8 text-center"><p class="text-sm font-semibold text-[#475569]">Loading group...</p></div>`;
+        }
+        if (detail.error || !detail.group) {
+          return `<div class="max-w-4xl mx-auto space-y-4"><button type="button" data-action="back-to-groups" class="text-sm font-bold text-[#2255D6]">← Back to groups</button><div class="bg-white rounded-2xl border border-rose-200 p-6 text-sm text-rose-700">${escapeHtml(detail.error || 'This group could not be found.')}</div></div>`;
+        }
+
+        const group = detail.group;
+        const members = detail.members || [];
+        const posts = detail.posts || [];
+        const localGroup = (state.groups || []).find(item => String(item.id) === String(group.id));
+        const joined = !!localGroup?.joined;
+        const pending = !!localGroup?.pending;
+        const canPost = joined;
+
+        return `
+          <div class="max-w-5xl mx-auto space-y-5">
+            <button type="button" data-action="back-to-groups" class="text-sm font-bold text-[#2255D6] hover:underline">← Back to groups</button>
+            <section class="bg-white rounded-2xl border border-[#E6ECF5] p-5 sm:p-7 shadow-xs">
+              <div class="flex flex-wrap items-start justify-between gap-4">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2 mb-2">
+                    ${group.category ? `<span class="px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#2255D6] text-[11px] font-bold">${escapeHtml(group.category)}</span>` : ''}
+                    <span class="px-2.5 py-1 rounded-full bg-slate-100 text-[#475569] text-[11px] font-bold">${escapeHtml(group.visibility || 'public')}</span>
+                  </div>
+                  <h1 class="text-2xl sm:text-3xl font-extrabold text-[#0F172A]">${escapeHtml(group.name || 'VEIS Group')}</h1>
+                  <p class="text-sm text-[#64748B] mt-2 leading-relaxed">${escapeHtml(group.description || 'A VEIS community group for business collaboration.')}</p>
+                  <p class="text-xs font-semibold text-[#64748B] mt-3">${members.length} ${members.length === 1 ? 'member' : 'members'}</p>
+                </div>
+                <button type="button" data-action="toggle-group" data-id="${escapeHtml(group.id)}" class="px-5 py-2.5 rounded-xl text-xs font-bold ${joined ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : pending ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-[#2255D6] text-white'}">
+                  ${joined ? 'Leave Group' : pending ? 'Cancel Request' : group.visibility === 'private' ? 'Request to Join' : 'Join Group'}
+                </button>
+              </div>
+            </section>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <section class="lg:col-span-2 space-y-4">
+                ${canPost ? `
+                  <form id="veisGroupPostForm" data-group-id="${escapeHtml(group.id)}" class="bg-white rounded-2xl border border-[#E6ECF5] p-4 sm:p-5 space-y-3">
+                    <label for="veisGroupPostContent" class="block text-sm font-extrabold text-[#0F172A]">Share with this group</label>
+                    <textarea id="veisGroupPostContent" name="content" rows="3" maxlength="5000" required placeholder="Share an update, ask a question, or start a business discussion..." class="w-full resize-y rounded-xl border border-[#DCE5F2] p-3 text-sm outline-none focus:border-[#2255D6]"></textarea>
+                    <div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold hover:bg-[#1B46B8]">Publish to Group</button></div>
+                  </form>
+                ` : `<div class="bg-white rounded-2xl border border-[#E6ECF5] p-4 text-sm text-[#64748B]">${pending ? 'Your request to join this private group is awaiting approval.' : 'Join this group to publish posts and participate in discussions.'}</div>`}
+
+                <div class="space-y-3">
+                  <h2 class="text-base font-extrabold text-[#0F172A]">Group discussions (${posts.length})</h2>
+                  ${posts.length ? posts.map(post => `
+                    <article class="bg-white rounded-2xl border border-[#E6ECF5] p-4 sm:p-5">
+                      <div class="flex items-center gap-3 mb-3">
+                        <div class="w-9 h-9 rounded-full bg-[#EFF6FF] text-[#2255D6] flex items-center justify-center text-xs font-extrabold">${escapeHtml((post.author_name || 'M').trim().charAt(0).toUpperCase())}</div>
+                        <div class="min-w-0"><p class="text-sm font-bold text-[#0F172A]">${escapeHtml(post.author_name || 'VEIS Member')}</p><p class="text-[11px] text-[#64748B]">${escapeHtml(post.author_role || 'Member')}${post.created_at ? ' · ' + escapeHtml(new Date(post.created_at).toLocaleString()) : ''}</p></div>
+                      </div>
+                      <p class="text-sm text-[#334155] whitespace-pre-wrap break-words">${escapeHtml(post.content || '')}</p>
+                      ${post.media_url ? (post.media_type === 'image' ? `<img src="${escapeHtml(post.media_url)}" alt="Group post media" loading="lazy" class="mt-3 max-h-96 rounded-xl object-contain">` : `<a href="${escapeHtml(post.media_url)}" target="_blank" rel="noopener noreferrer" class="mt-3 inline-block text-sm font-bold text-[#2255D6]">Open attachment</a>`) : ''}
+                    </article>
+                  `).join('') : `<div class="bg-white rounded-2xl border border-[#E6ECF5] p-6 text-sm text-[#64748B]">No discussions yet. Be the first to start one.</div>`}
+                </div>
+              </section>
+
+              <aside class="bg-white rounded-2xl border border-[#E6ECF5] p-4 sm:p-5 h-fit">
+                <h2 class="text-base font-extrabold text-[#0F172A]">Members (${members.length})</h2>
+                <div class="mt-4 space-y-3">
+                  ${members.length ? members.map(member => `
+                    <div class="flex items-center gap-3">
+                      ${member.avatar_url ? `<img src="${escapeHtml(member.avatar_url)}" alt="" class="w-9 h-9 rounded-full object-cover">` : `<div class="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-xs font-bold text-[#475569]">${escapeHtml((member.full_name || 'M').trim().charAt(0).toUpperCase())}</div>`}
+                      <div class="min-w-0 flex-1"><p class="text-xs font-bold text-[#0F172A] truncate">${escapeHtml(member.full_name || 'VEIS Member')}</p><p class="text-[10px] text-[#64748B] truncate">${escapeHtml(member.venture || member.role || 'Member')}</p></div>
+                      ${member.group_role === 'owner' || member.group_role === 'admin' ? `<span class="text-[9px] font-bold text-[#2255D6]">${escapeHtml(member.group_role)}</span>` : ''}
+                    </div>
+                  `).join('') : `<p class="text-xs text-[#64748B]">Member information will appear here.</p>`}
+                </div>
+              </aside>
+            </div>
+          </div>
+        `;
+      }
+
+      async function submitVEISGroupPost(form) {
+        if (!state.currentUser) {
+          showAuthModal('login');
+          return;
+        }
+        const groupId = form.getAttribute('data-group-id');
+        const content = (form.querySelector('[name="content"]')?.value || '').trim();
+        if (!groupId || !content) return;
+        const submitButton = form.querySelector('button[type="submit"]');
+        if (submitButton) { submitButton.disabled = true; submitButton.textContent = 'Publishing...'; }
+        try {
+          const { error } = await supabaseClient.rpc('veis_create_group_post', {
+            p_group_id: groupId,
+            p_content: content
+          });
+          if (error) throw error;
+          await loadVEISGroupDetail(groupId);
+          showToast('Your group post has been published.');
+        } catch (error) {
+          console.error('VEIS group post failed:', error);
+          showToast(error.message || 'Could not publish your group post.');
+          if (submitButton) { submitButton.disabled = false; submitButton.textContent = 'Publish to Group'; }
         }
       }
 
@@ -7067,6 +7234,11 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           renderApp();
         } else if (action === 'open-legal') {
           showLegalModal(actionTarget.getAttribute('data-doc'));
+        } else if (action === 'open-group-detail') {
+          const groupId = actionTarget.getAttribute('data-id');
+          if (groupId) navigateTo('group-detail', groupId);
+        } else if (action === 'back-to-groups') {
+          navigateTo('groups');
         } else if (action === 'toggle-group') {
           if (!state.currentUser) {
             showAuthModal('login');
@@ -7074,8 +7246,11 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           }
 
           const groupId = actionTarget.getAttribute('data-id');
-          const group = (state.groups || []).find(g => g.id === groupId);
-
+          let group = (state.groups || []).find(g => String(g.id) === String(groupId));
+          if (!group && state.currentRoute === 'group-detail' && window.__veisGroupDetail?.group) {
+            const source = window.__veisGroupDetail.group;
+            group = { id: source.id, name: source.name, visibility: source.visibility, joined: false, pending: false };
+          }
           if (!group || !supabaseClient) return;
 
           try {
@@ -7103,6 +7278,10 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             }
 
             await loadVEISGroups();
+            if (state.currentRoute === 'group-detail') {
+              window.__veisGroupDetail = null;
+              await loadVEISGroupDetail(groupId);
+            }
             renderApp();
 
             showToast(
@@ -7198,6 +7377,12 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       });
 
       document.addEventListener('submit', async (e) => {
+        if (e.target.id === 'veisGroupPostForm') {
+          e.preventDefault();
+          await submitVEISGroupPost(e.target);
+          return;
+        }
+
         if (e.target.id === 'fullScreenBroadcastChatForm') {
           e.preventDefault();
           const input = document.getElementById('fullScreenBroadcastChatInput');
