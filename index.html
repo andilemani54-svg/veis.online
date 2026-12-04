@@ -1941,7 +1941,8 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       }
 
       function renderAvatar(person, sizeClass = 'w-10 h-10 text-xs') {
-        const avatarUrl = person?.avatarUrl || person?.authorAvatar || '';
+        const avatarName = person?.name || person?.authorName || '';
+        const avatarUrl = person?.avatarUrl || person?.authorAvatar || (person?.isBot ? veisBotAvatar(avatarName) : '');
         const initials = escapeHtml(person?.initials || person?.authorInitials || getInitials(person?.name || person?.authorName || 'U'));
         const bgClass = person?.isBot ? 'bg-slate-800' : 'bg-[#2255D6]';
         if (avatarUrl) {
