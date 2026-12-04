@@ -2637,6 +2637,7 @@
           // Subscribe first, then load history. Realtime performs a second
           // reconciliation after SUBSCRIBED to close the connection race.
           startVEISDirectMessageRealtime();
+          startVEISDirectCallRealtime();
           await loadVEISDirectMessages();
 
           // Get the personalized post order from Supabase.
@@ -7553,55 +7554,200 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         `);
       }
 
-      function showDirectCallModal(chatId, callType = 'audio') {
-        const chat = state.messages.find(c => c.id === chatId);
-        if (!chat) return;
-        const isVideo = callType === 'video';
-        const label = isVideo ? 'Video Call' : 'Audio Call';
+      // VEIS direct calling: real Supabase call state + LiveKit media.
+      // Keep all call state in one session-scoped object; never store tokens.
+      function getVEISCallState() {
+        if (!window.__veisDirectCallState) window.__veisDirectCallState = { call: null, room: null, channel: null, micEnabled: true, cameraEnabled: true, connecting: false };
+        return window.__veisDirectCallState;
+      }
 
-        chat.thread.push({
-          from: state.currentUser ? state.currentUser.name : 'You',
-          msgType: 'call',
-          text: `${isVideo ? '📹 Video Call' : '📞 Audio Call'} started with ${chat.partnerName}`,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        });
-        saveState();
-        renderApp();
-
+      function showVEISCallModal(call, incoming = false) {
+        const isVideo = call.call_type === 'video';
+        const otherName = call.caller_id === state.currentUser?.id ? (call.callee_name || 'VEIS Member') : (call.caller_name || 'VEIS Member');
         openModal(`
-          <div class="rounded-2xl bg-gradient-to-b from-[#0E1731] via-[#172554] to-[#0F172A] text-white p-6 text-center space-y-5">
-            <div class="flex items-center justify-between text-xs text-blue-200">
-              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 font-bold">
-                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                <span>VEIS ${label.toUpperCase()}</span>
-              </span>
-              <span>End-to-End Encrypted</span>
+          <div class="rounded-2xl bg-gradient-to-b from-[#0E1731] via-[#172554] to-[#0F172A] text-white p-5 sm:p-6 space-y-4">
+            <div class="flex items-center justify-between gap-2 text-xs text-blue-200">
+              <span class="px-2.5 py-1 rounded-full bg-white/10 font-bold">VEIS ${isVideo ? 'VIDEO' : 'VOICE'} CALL</span>
+              <span id="veisCallStatus" class="font-semibold">${incoming ? 'Incoming call' : 'Calling…'}</span>
             </div>
-
-            <div class="py-4 flex flex-col items-center">
-              <div class="w-20 h-20 rounded-full bg-[#2255D6] text-white text-2xl font-extrabold flex items-center justify-center ring-4 ring-blue-400/30 shadow-lg">
-                ${escapeHtml(chat.partnerInitials)}
-              </div>
-              <h3 class="text-xl font-extrabold mt-4">${escapeHtml(chat.partnerName)}</h3>
-              <p class="text-xs text-blue-200 mt-1">${escapeHtml(chat.partnerRole || 'VEIS Founder')}</p>
-              <p class="text-xs font-bold text-emerald-300 mt-2 animate-pulse">${isVideo ? 'Connecting HD Video & Audio...' : 'Ringing • Waiting for answer...'}</p>
+            <div class="text-center py-2">
+              <div class="w-16 h-16 mx-auto rounded-full bg-[#2255D6] flex items-center justify-center text-2xl font-extrabold">${escapeHtml(getInitials(otherName))}</div>
+              <h3 class="text-xl font-extrabold mt-3">${escapeHtml(otherName)}</h3>
+              <p class="text-xs text-blue-200 mt-1">${incoming ? 'is calling you' : 'Waiting for the other member to answer'}</p>
             </div>
-
-            ${isVideo ? `
-              <div class="h-36 rounded-2xl bg-black/40 border border-white/15 flex items-center justify-center text-xs text-blue-200">
-                📹 Local & Partner Video Feed Ready
-              </div>
-            ` : ''}
-
-            <div class="flex items-center justify-center gap-3 pt-2">
-              <button type="button" data-action="toggle-mic" class="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-base" title="Mute / Unmute">🎙️</button>
-              ${isVideo ? `<button type="button" data-action="toggle-cam" class="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-base" title="Camera On / Off">📹</button>` : ''}
-              <button type="button" data-action="end-direct-call" class="px-6 py-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-md">
-                End Call
-              </button>
+            ${isVideo ? `<div class="grid grid-cols-2 gap-2"><div id="veisCallRemoteVideo" class="min-h-36 rounded-xl bg-black/50 overflow-hidden flex items-center justify-center text-xs text-blue-200">Waiting for video…</div><div id="veisCallLocalVideo" class="min-h-36 rounded-xl bg-black/50 overflow-hidden flex items-center justify-center text-xs text-blue-200">Your camera</div></div>` : `<div class="rounded-xl bg-white/10 p-5 text-center text-sm text-blue-100">Voice connection</div>`}
+            <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+              ${incoming ? `<button type="button" data-action="accept-veis-call" class="px-5 py-3 rounded-full bg-emerald-600 text-white text-xs font-extrabold">Accept</button><button type="button" data-action="decline-veis-call" class="px-5 py-3 rounded-full bg-rose-600 text-white text-xs font-extrabold">Decline</button>` : ''}
+              <button type="button" data-action="toggle-veis-mic" class="px-4 py-3 rounded-full bg-white/15 text-xs font-bold">Mute mic</button>
+              ${isVideo ? `<button type="button" data-action="toggle-veis-camera" class="px-4 py-3 rounded-full bg-white/15 text-xs font-bold">Turn camera off</button>` : ''}
+              <button type="button" data-action="end-veis-call" class="px-5 py-3 rounded-full bg-rose-600 text-white text-xs font-extrabold">End call</button>
             </div>
-          </div>
-        `);
+          </div>`);
+      }
+
+      function setVEISCallStatus(message) {
+        const el = document.getElementById('veisCallStatus');
+        if (el) el.textContent = message;
+      }
+
+      async function connectVEISDirectCall(call) {
+        const cs = getVEISCallState();
+        if (cs.room || cs.connecting) return;
+        if (!supabaseClient || !state.currentUser?.id) throw new Error('Please sign in to VEIS again.');
+        if (!window.LivekitClient?.Room) throw new Error('The LiveKit calling service did not load. Refresh VEIS and try again.');
+        cs.connecting = true;
+        try {
+          const { data, error } = await supabaseClient.functions.invoke('veis-direct-call-token', { body: { callId: call.id } });
+          if (error) throw error;
+          if (!data?.accessToken || !data?.serverUrl) throw new Error(data?.error || 'The calling service did not return a valid connection token.');
+          const room = new window.LivekitClient.Room({ adaptiveStream: true, dynacast: true, audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, videoCaptureDefaults: { resolution: window.LivekitClient.VideoPresets?.h720?.resolution } });
+          cs.room = room;
+          const removeParticipantMedia = identity => {
+            document.querySelectorAll(`[data-veis-call-audio="${CSS.escape(identity)}"]`).forEach(el => el.remove());
+            const tile = document.querySelector(`[data-veis-call-video="${CSS.escape(identity)}"]`);
+            if (tile) tile.remove();
+          };
+          const attach = (track, participant, local = false) => {
+            if (!track) return;
+            if (track.kind === 'audio') {
+              const el = track.attach(); el.autoplay = true; el.playsInline = true; el.dataset.veisCallAudio = participant.identity; document.body.appendChild(el);
+            } else if (track.kind === 'video') {
+              const targetId = local ? 'veisCallLocalVideo' : 'veisCallRemoteVideo';
+              const target = document.getElementById(targetId);
+              if (!target) return;
+              target.querySelectorAll('video').forEach(el => el.remove());
+              target.textContent = '';
+              const el = track.attach(); el.autoplay = true; el.playsInline = true; el.muted = local; el.className = 'w-full h-full object-cover rounded-xl'; target.appendChild(el);
+            }
+          };
+          room.on(window.LivekitClient.RoomEvent.TrackSubscribed, (track, publication, participant) => attach(track, participant, false));
+          room.on(window.LivekitClient.RoomEvent.TrackUnsubscribed, (track, publication, participant) => { try { track.detach().forEach(el => el.remove()); } catch (_) {} if (participant) removeParticipantMedia(participant.identity); });
+          room.on(window.LivekitClient.RoomEvent.ParticipantDisconnected, participant => removeParticipantMedia(participant.identity));
+          room.on(window.LivekitClient.RoomEvent.Disconnected, () => { if (cs.room === room) cs.room = null; });
+          await room.connect(data.serverUrl, data.accessToken);
+          await room.localParticipant.setMicrophoneEnabled(true);
+          cs.micEnabled = true;
+          if (call.call_type === 'video') {
+            await room.localParticipant.setCameraEnabled(true);
+            cs.cameraEnabled = true;
+            for (const pub of room.localParticipant.videoTrackPublications.values()) if (pub.track) attach(pub.track, room.localParticipant, true);
+          }
+          for (const participant of room.remoteParticipants.values()) {
+            for (const pub of participant.trackPublications.values()) if (pub.track) attach(pub.track, participant, false);
+          }
+          setVEISCallStatus('Connected');
+        } catch (error) {
+          if (cs.room) { try { await cs.room.disconnect(); } catch (_) {} }
+          cs.room = null;
+          throw error;
+        } finally { cs.connecting = false; }
+      }
+
+      async function finishVEISDirectCall(status = 'ended', updateDatabase = true) {
+        const cs = getVEISCallState();
+        const call = cs.call;
+        if (updateDatabase && call && supabaseClient) {
+          const update = { status, ended_at: new Date().toISOString() };
+          const { error } = await supabaseClient.from('veis_direct_calls').update(update).eq('id', call.id).in('status', ['ringing', 'accepted']);
+          if (error) console.error('VEIS call status update failed:', error);
+        }
+        if (cs.room) { try { await cs.room.disconnect(); } catch (error) { console.warn('VEIS LiveKit disconnect:', error); } }
+        if (cs.channel) { try { await supabaseClient.removeChannel(cs.channel); } catch (_) {} }
+        document.querySelectorAll('[data-veis-call-audio]').forEach(el => el.remove());
+        cs.call = null; cs.room = null; cs.channel = null; cs.connecting = false;
+        closeModal();
+        if (status === 'declined') showToast('Call declined.');
+        else if (status === 'missed') showToast('Call missed.');
+        else showToast('Call ended.');
+      }
+
+      async function startVEISDirectCall(chatId, callType = 'audio') {
+        const chat = (state.messages || []).find(item => item.id === chatId);
+        if (!chat || !chat.partnerId || !state.currentUser?.id || !supabaseClient) { showToast('Open a conversation with a registered VEIS member to call.'); return; }
+        if (chat.partnerId === state.currentUser.id) { showToast('You cannot call yourself.'); return; }
+        const cs = getVEISCallState();
+        if (cs.call) { showToast('Finish your current call before starting another.'); return; }
+        if (!['audio', 'video'].includes(callType)) callType = 'audio';
+        const { data: sessionData } = await supabaseClient.auth.getSession();
+        if (!sessionData?.session?.access_token) { showAuthModal('login'); return; }
+        const roomName = `veis-call-${state.currentUser.id}-${chat.partnerId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+        const { data: call, error } = await supabaseClient.from('veis_direct_calls').insert({ caller_id: state.currentUser.id, callee_id: chat.partnerId, caller_name: state.currentUser.name || 'VEIS Member', callee_name: chat.partnerName || 'VEIS Member', call_type: callType, room_name: roomName }).select('*').single();
+        if (error || !call) { console.error('VEIS call creation failed:', error); showToast(error?.message || 'Could not start the call.'); return; }
+        cs.call = call; cs.micEnabled = true; cs.cameraEnabled = true;
+        showVEISCallModal(call, false);
+        startVEISActiveCallRealtime(call);
+      }
+
+      function startVEISActiveCallRealtime(call) {
+        const cs = getVEISCallState();
+        if (cs.channel) supabaseClient.removeChannel(cs.channel);
+        const channel = supabaseClient.channel(`veis-direct-call-${call.id}`)
+          .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'veis_direct_calls', filter: `id=eq.${call.id}` }, async payload => {
+            const updated = payload.new;
+            if (cs.call?.id !== updated.id) return;
+            cs.call = updated;
+            if (updated.status === 'accepted' && !cs.room && !cs.connecting) {
+              try { setVEISCallStatus('Connecting…'); await connectVEISDirectCall(updated); }
+              catch (error) { console.error('VEIS call connection failed:', error); showToast(error.message || 'Could not connect the call.'); await finishVEISDirectCall('ended'); }
+            } else if (['declined', 'missed', 'ended', 'cancelled'].includes(updated.status)) {
+              await finishVEISDirectCall(updated.status, false);
+            }
+          }).subscribe(async status => {
+            if (status !== 'SUBSCRIBED' || cs.call?.id !== call.id) return;
+            // Reconcile after subscription to avoid missing a very fast accept/end update.
+            const { data: latest, error } = await supabaseClient.from('veis_direct_calls').select('*').eq('id', call.id).maybeSingle();
+            if (error || !latest || cs.call?.id !== latest.id) return;
+            cs.call = latest;
+            if (latest.status === 'accepted' && !cs.room && !cs.connecting) {
+              try { setVEISCallStatus('Connecting…'); await connectVEISDirectCall(latest); }
+              catch (err) { console.error('VEIS call connection failed:', err); showToast(err.message || 'Could not connect the call.'); await finishVEISDirectCall('ended'); }
+            } else if (['declined', 'missed', 'ended', 'cancelled'].includes(latest.status)) {
+              await finishVEISDirectCall(latest.status, false);
+            }
+          });
+        cs.channel = channel;
+      }
+
+      function startVEISDirectCallRealtime() {
+        const myId = state.currentUser?.id;
+        if (!myId || !supabaseClient) return;
+        if (window.__veisCallInboxUser === myId && window.__veisCallInboxChannel) return;
+        if (window.__veisCallInboxChannel) supabaseClient.removeChannel(window.__veisCallInboxChannel);
+        const channel = supabaseClient.channel(`veis-call-inbox-${myId}`)
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'veis_direct_calls', filter: `callee_id=eq.${myId}` }, payload => {
+            const call = payload.new;
+            if (call.status !== 'ringing' || getVEISCallState().call) return;
+            const cs = getVEISCallState(); cs.call = call;
+            showVEISCallModal(call, true);
+            startVEISActiveCallRealtime(call);
+            // Reconcile after subscribing so an incoming call is not missed during page load.
+          }).subscribe(async status => {
+            if (status === 'SUBSCRIBED') {
+              const { data, error } = await supabaseClient.from('veis_direct_calls').select('*').eq('callee_id', myId).eq('status', 'ringing').order('created_at', { ascending: false }).limit(1);
+              if (!error && data?.length && !getVEISCallState().call) {
+                const call = data[0]; const cs = getVEISCallState(); cs.call = call;
+                showVEISCallModal(call, true); startVEISActiveCallRealtime(call);
+              }
+            }
+          });
+        window.__veisCallInboxUser = myId; window.__veisCallInboxChannel = channel;
+      }
+
+      async function acceptVEISDirectCall() {
+        const cs = getVEISCallState(); const call = cs.call;
+        if (!call || call.callee_id !== state.currentUser?.id) return;
+        const { data, error } = await supabaseClient.from('veis_direct_calls').update({ status: 'accepted', answered_at: new Date().toISOString() }).eq('id', call.id).eq('callee_id', state.currentUser.id).eq('status', 'ringing').select('*').maybeSingle();
+        if (error || !data) { showToast(error?.message || 'This call is no longer available.'); await finishVEISDirectCall('ended', false); return; }
+        cs.call = data; showVEISCallModal(data, false); setVEISCallStatus('Connecting…');
+        try { await connectVEISDirectCall(data); }
+        catch (err) { console.error('VEIS call connection failed:', err); showToast(err.message || 'Could not connect the call.'); await finishVEISDirectCall('ended'); }
+      }
+
+      async function declineVEISDirectCall() {
+        const cs = getVEISCallState(); const call = cs.call;
+        if (!call || call.callee_id !== state.currentUser?.id) return;
+        await supabaseClient.from('veis_direct_calls').update({ status: 'declined', ended_at: new Date().toISOString() }).eq('id', call.id).eq('callee_id', state.currentUser.id).eq('status', 'ringing');
+        await finishVEISDirectCall('declined', false);
       }
 
       function showLegalModal(docKey) {
@@ -8475,10 +8621,25 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         } else if (action === 'start-direct-call') {
           const chatId = actionTarget.getAttribute('data-chat-id');
           const callType = actionTarget.getAttribute('data-call-type') || 'audio';
-          showDirectCallModal(chatId, callType);
-        } else if (action === 'end-direct-call') {
-          closeModal();
-          showToast('Call ended.');
+          await startVEISDirectCall(chatId, callType);
+        } else if (action === 'accept-veis-call') {
+          await acceptVEISDirectCall();
+        } else if (action === 'decline-veis-call') {
+          await declineVEISDirectCall();
+        } else if (action === 'end-veis-call') {
+          await finishVEISDirectCall('ended');
+        } else if (action === 'toggle-veis-mic') {
+          const cs = getVEISCallState();
+          if (!cs.room) { showToast('Connect to the call before changing microphone settings.'); return; }
+          cs.micEnabled = !cs.micEnabled;
+          await cs.room.localParticipant.setMicrophoneEnabled(cs.micEnabled);
+          actionTarget.textContent = cs.micEnabled ? 'Mute mic' : 'Unmute mic';
+        } else if (action === 'toggle-veis-camera') {
+          const cs = getVEISCallState();
+          if (!cs.room) { showToast('Connect to the video call before changing camera settings.'); return; }
+          cs.cameraEnabled = !cs.cameraEnabled;
+          await cs.room.localParticipant.setCameraEnabled(cs.cameraEnabled);
+          actionTarget.textContent = cs.cameraEnabled ? 'Turn camera off' : 'Turn camera on';
         } else if (action === 'start-voice-note') {
           if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
             showToast('Your browser does not support voice recording.');
@@ -8775,8 +8936,6 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           saveState();
           renderSidebar();
           showToast('VEIS App installed!');
-        } else if (action === 'toggle-mic' || action === 'toggle-cam') {
-          showToast('Audio/Video device toggled.');
         } else if (action === 'forgot-password-prompt' || action === 'send-reset-link') {
           const prefill = actionTarget.getAttribute('data-email') || state.currentUser?.email || '';
           openModal(`
