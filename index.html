@@ -2157,11 +2157,11 @@
           chat => chat.id === state.activeChatId
         );
 
-        if (state.route === 'messages' && activeChat) {
+        if (state.currentRoute === 'messages' && activeChat) {
           await markVEISChatRead(activeChat);
         }
 
-        if (state.route === 'messages') renderApp();
+        if (state.currentRoute === 'messages') renderApp();
       }
 
       async function markVEISChatRead(chat) {
@@ -2272,14 +2272,14 @@
           sortVEISDirectMessageState();
 
           const chatIsOpen =
-            state.route === 'messages' && state.activeChatId === chat.id;
+            state.currentRoute === 'messages' && state.activeChatId === chat.id;
 
           if (row.receiver_id === myId && chatIsOpen) {
             await markVEISChatRead(chat);
           }
 
           saveState();
-          if (state.route === 'messages') renderApp();
+          if (state.currentRoute === 'messages') renderApp();
 
           if (row.receiver_id === myId && !chatIsOpen) {
             showToast(`New message from ${message.partnerName}`);
@@ -2306,7 +2306,7 @@
 
           if (changed) {
             saveState();
-            if (state.route === 'messages') renderApp();
+            if (state.currentRoute === 'messages') renderApp();
           }
         };
 
