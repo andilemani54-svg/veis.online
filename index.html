@@ -2058,20 +2058,21 @@
           .select('*')
           .or(`sender_id.eq.${myId},receiver_id.eq.${myId}`)
           .is('deleted_at', null)
-          .order('created_at', { ascending: true })
-          .limit(300);
+          .order('created_at', { ascending: false })
+          .limit(500);
 
         if (error) {
-          console.error('VEIS messages load error:', error);
-          showToast('Your messages could not be loaded. Please refresh.');
+          console.error('VEIS message loading error:', error);
+          showToast('Messages could not be loaded. Please try again.');
           return;
         }
 
-        const rows = data || [];
-        const dbIds = new Set(rows.map(row => row.id));
+        // Fetch newest-first so the 500-message limit retains the latest
+        // history, then reverse for chronological display.
+        const rows = (data || []).slice().reverse();
+        const ids = rows.map(row => row.id);
 
-        // Keep local-only legacy conversations for now, but replace their
-        // message threads with the authoritative Supabase history.
+        // Keep legacy local-only messages, but replace real DB messages.
         (state.messages || []).forEach(chat => {
           chat.thread = (chat.thread || []).filter(message =>
             !message.dbId && !message.senderId && !message.receiverId
@@ -2086,92 +2087,118 @@
             (state.realUsers || []).find(m => m.id === message.partnerId)?.role
           );
 
-          if (!chat.thread.some(item => item.dbId === row.id)) {
-            chat.thread.push(message);
-          }
+          const index = chat.thread.findIndex(item => item.dbId === row.id);
+          if (index >= 0) chat.thread[index] = message;
+          else chat.thread.push(message);
         });
 
-        // Load reactions belonging to the messages visible in this history.
-        if (dbIds.size) {
-          const { data: reactions, error: reactionError } = await supabaseClient
-            .from('message_reactions')
-            .select('message_id,user_id,reaction')
-            .in('message_id', Array.from(dbIds));
+        // Load actual receipts and the current member's reactions.
+        if (ids.length) {
+          const [receiptResult, reactionResult] = await Promise.all([
+            supabaseClient
+              .from('message_receipts')
+              .select('message_id,user_id,read_at')
+              .in('message_id', ids),
 
-          if (reactionError) {
-            console.error('VEIS message reactions load error:', reactionError);
+            supabaseClient
+              .from('message_reactions')
+              .select('message_id,user_id,reaction')
+              .in('message_id', ids)
+          ]);
+
+          if (receiptResult.error) {
+            console.error('VEIS receipt loading error:', receiptResult.error);
           } else {
-            const reactionMap = new Map(
-              (reactions || []).map(item => [item.message_id, item])
+            const receipts = new Map(
+              (receiptResult.data || []).map(item => [
+                `${item.message_id}:${item.user_id}`,
+                item.read_at
+              ])
             );
+
             (state.messages || []).forEach(chat => {
               (chat.thread || []).forEach(message => {
-                const reaction = reactionMap.get(message.dbId);
-                if (reaction) message.reaction = reaction.reaction;
+                if (!message.dbId) return;
+
+                const receiptUser = message.senderId === myId
+                  ? message.receiverId
+                  : myId;
+
+                message.readAt =
+                  receipts.get(`${message.dbId}:${receiptUser}`) || null;
               });
             });
           }
 
-          // Mark messages addressed to this member as read.
-          const unreadIds = rows
-            .filter(row => row.receiver_id === myId)
-            .map(row => row.id);
+          if (reactionResult.error) {
+            console.error('VEIS reaction loading error:', reactionResult.error);
+          } else {
+            const ownReactions = new Map(
+              (reactionResult.data || [])
+                .filter(item => item.user_id === myId)
+                .map(item => [item.message_id, item.reaction])
+            );
 
-          if (unreadIds.length) {
-            const receipts = unreadIds.map(messageId => ({
-              message_id: messageId,
-              user_id: myId,
-              read_at: new Date().toISOString()
-            }));
-
-            const { error: receiptError } = await supabaseClient
-              .from('message_receipts')
-              .upsert(receipts, {
-                onConflict: 'message_id,user_id',
-                ignoreDuplicates: true
+            (state.messages || []).forEach(chat => {
+              (chat.thread || []).forEach(message => {
+                if (message.dbId) {
+                  message.reaction = ownReactions.get(message.dbId) || '';
+                }
               });
-
-            if (receiptError) {
-              console.error('VEIS read receipts error:', receiptError);
-            }
-          }
-
-          // Load genuine read receipts for messages sent by this member.
-          const outgoingRows = rows.filter(row => row.sender_id === myId);
-
-          if (outgoingRows.length) {
-            const outgoingIds = outgoingRows.map(row => row.id);
-
-            const { data: readReceipts, error: readReceiptError } = await supabaseClient
-              .from('message_receipts')
-              .select('message_id,user_id,read_at')
-              .in('message_id', outgoingIds);
-
-            if (readReceiptError) {
-              console.error('VEIS outgoing read receipts error:', readReceiptError);
-            } else {
-              const receiptMap = new Map(
-                (readReceipts || []).map(receipt => [
-                  `${receipt.message_id}:${receipt.user_id}`,
-                  receipt.read_at
-                ])
-              );
-
-              (state.messages || []).forEach(chat => {
-                (chat.thread || []).forEach(message => {
-                  if (message.senderId === myId && message.dbId) {
-                    message.readAt =
-                      receiptMap.get(`${message.dbId}:${message.receiverId}`) || null;
-                  }
-                });
-              });
-            }
+            });
           }
         }
 
         sortVEISDirectMessageState();
         saveState();
+
+        // Only mark the conversation currently open as read.
+        const activeChat = (state.messages || []).find(
+          chat => chat.id === state.activeChatId
+        );
+
+        if (state.route === 'messages' && activeChat) {
+          await markVEISChatRead(activeChat);
+        }
+
         if (state.route === 'messages') renderApp();
+      }
+
+      async function markVEISChatRead(chat) {
+        const myId = state.currentUser?.id;
+        if (!myId || !chat || !supabaseClient) return;
+
+        const unread = (chat.thread || []).filter(message =>
+          message.dbId &&
+          message.receiverId === myId &&
+          !message.readAt
+        );
+
+        if (!unread.length) return;
+
+        const readAt = new Date().toISOString();
+        const receipts = unread.map(message => ({
+          message_id: message.dbId,
+          user_id: myId,
+          read_at: readAt
+        }));
+
+        // Upsert without ignoreDuplicates so an existing unread receipt
+        // (read_at = null) is updated when the conversation is opened.
+        const { error } = await supabaseClient
+          .from('message_receipts')
+          .upsert(receipts, { onConflict: 'message_id,user_id' });
+
+        if (error) {
+          console.error('VEIS mark-read error:', error);
+          return;
+        }
+
+        unread.forEach(message => {
+          message.readAt = readAt;
+        });
+
+        saveState();
       }
 
       async function sendVEISDirectTextMessage(chat, messageText) {
@@ -2213,49 +2240,99 @@
         const myId = state.currentUser?.id;
         if (!myId || !supabaseClient) return;
 
-        if (window.__veisDirectMessageChannelUser === myId) return;
+        if (
+          window.__veisDirectMessageChannelUser === myId &&
+          window.__veisDirectMessageChannel
+        ) return;
 
         if (window.__veisDirectMessageChannel) {
           supabaseClient.removeChannel(window.__veisDirectMessageChannel);
         }
 
         window.__veisDirectMessageChannelUser = myId;
-        window.__veisDirectMessageChannel = supabaseClient
-          .channel(`veis-direct-messages-${myId}`)
-          .on('postgres_changes', {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'messages',
-            filter: `receiver_id=eq.${myId}`
-          }, async payload => {
-            const row = payload.new;
-            const message = mapVEISDirectMessage(row);
-            const chat = ensureVEISChat(
-              message.partnerId,
-              message.partnerName
-            );
 
-            if (!chat.thread.some(item => item.dbId === row.id)) {
-              chat.thread.push(message);
-            }
+        const channel = supabaseClient.channel(`veis-direct-messages-${myId}`);
 
-            await supabaseClient
-              .from('message_receipts')
-              .upsert({
-                message_id: row.id,
-                user_id: myId,
-                read_at: new Date().toISOString()
-              }, {
-                onConflict: 'message_id,user_id',
-                ignoreDuplicates: true
-              });
+        channel.on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages'
+        }, async payload => {
+          const row = payload.new;
+          if (row.sender_id !== myId && row.receiver_id !== myId) return;
+          if (row.deleted_at) return;
 
-            sortVEISDirectMessageState();
-            saveState();
-            renderApp();
+          const message = mapVEISDirectMessage(row);
+          const chat = ensureVEISChat(message.partnerId, message.partnerName);
+
+          if (!chat.thread.some(item => item.dbId === row.id)) {
+            chat.thread.push(message);
+          }
+
+          sortVEISDirectMessageState();
+
+          const chatIsOpen =
+            state.route === 'messages' && state.activeChatId === chat.id;
+
+          if (row.receiver_id === myId && chatIsOpen) {
+            await markVEISChatRead(chat);
+          }
+
+          saveState();
+          if (state.route === 'messages') renderApp();
+
+          if (row.receiver_id === myId && !chatIsOpen) {
             showToast(`New message from ${message.partnerName}`);
-          })
-          .subscribe();
+          }
+        });
+
+        const handleReceipt = payload => {
+          const receipt = payload.new;
+          if (!receipt?.message_id) return;
+
+          let changed = false;
+          (state.messages || []).forEach(chat => {
+            (chat.thread || []).forEach(message => {
+              if (
+                message.dbId === receipt.message_id &&
+                message.senderId === myId &&
+                message.receiverId === receipt.user_id
+              ) {
+                message.readAt = receipt.read_at || null;
+                changed = true;
+              }
+            });
+          });
+
+          if (changed) {
+            saveState();
+            if (state.route === 'messages') renderApp();
+          }
+        };
+
+        channel
+          .on('postgres_changes', {
+            event: 'INSERT', schema: 'public', table: 'message_receipts'
+          }, handleReceipt)
+          .on('postgres_changes', {
+            event: 'UPDATE', schema: 'public', table: 'message_receipts'
+          }, handleReceipt)
+          .subscribe(status => {
+            if (status === 'SUBSCRIBED') {
+              // Re-fetch after the subscription is live so messages created
+              // during the initial history request cannot be missed.
+              if (window.__veisDirectMessageReconciledUser !== myId) {
+                window.__veisDirectMessageReconciledUser = myId;
+                loadVEISDirectMessages().catch(error =>
+                  console.error('VEIS post-subscription sync error:', error)
+                );
+              }
+            } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+              console.error('VEIS messaging realtime error:', status);
+            }
+          });
+
+        window.__veisDirectMessageChannel = channel;
       }
 
       async function setVEISMessageReaction(message) {
@@ -2428,9 +2505,10 @@
 
           startVEISOnlineHeartbeat();
 
-          // Load actual direct-message history and enable incoming messages.
-          await loadVEISDirectMessages();
+          // Subscribe first, then load history. Realtime performs a second
+          // reconciliation after SUBSCRIBED to close the connection race.
           startVEISDirectMessageRealtime();
+          await loadVEISDirectMessages();
 
           // Get the personalized post order from Supabase.
 // If ranking is unavailable, fall back to newest posts.
@@ -8239,10 +8317,15 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           }
           state.activeChatId = chat.id;
           state.mobileChatOpen = true;
+          await markVEISChatRead(chat);
           navigateTo('messages');
         } else if (action === 'select-chat') {
           state.activeChatId = actionTarget.getAttribute('data-id');
           state.mobileChatOpen = true;
+          const selectedChat = (state.messages || []).find(
+            chat => chat.id === state.activeChatId
+          );
+          if (selectedChat) await markVEISChatRead(selectedChat);
           saveState();
           renderApp();
         } else if (action === 'close-mobile-chat') {
@@ -8275,30 +8358,15 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           clearInterval(window.__vnTimer);
           renderApp();
         } else if (action === 'send-voice-note') {
-          const chatId = actionTarget.getAttribute('data-chat-id');
-          const chat = state.messages.find(c => c.id === chatId);
-          const secs = Math.max(1, Number(state.vnSeconds || 1));
-          const durLabel = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+          // The current recorder is only a timer; no audio is captured or
+          // uploaded yet. Do not create a fake local message.
           state.isRecordingVN = false;
           state.vnSeconds = 0;
           clearInterval(window.__vnTimer);
-          if (chat) {
-            chat.thread.push({
-              from: state.currentUser ? state.currentUser.name : 'You',
-              msgType: 'vn',
-              vnDuration: durLabel,
-              text: `Voice Note (${durLabel})`,
-              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            });
-            saveState();
-            renderApp();
-            const scrollEl = document.getElementById('chatMessagesScroll');
-            if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
-            showToast(`🎤 Voice Note (${durLabel}) sent!`);
-          }
+          renderApp();
+          showToast('Voice notes are not available yet. Secure audio recording and storage still need to be connected.');
         } else if (action === 'play-voice-note') {
-          const dur = actionTarget.getAttribute('data-duration') || '0:06';
-          showToast(`🔊 Playing Voice Note (${dur})...`);
+          showToast('Audio playback will be available when secure voice-note storage is connected.');
         } else if (action === 'clear-chat-attachment') {
           state.pendingAttachment = null;
           renderApp();
