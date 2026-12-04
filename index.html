@@ -7183,7 +7183,26 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           state.notifDropdownOpen = !state.notifDropdownOpen;
           renderHeaderControls();
         } else if (action === 'mark-all-read') {
-          getVisibleNotifications().forEach(n => { n.unread = false; });
+          const userId = state.currentUser?.id;
+
+          if (userId && supabaseClient) {
+            const { error } = await supabaseClient
+              .from('notifications')
+              .update({ read_at: new Date().toISOString() })
+              .eq('user_id', userId)
+              .is('read_at', null);
+
+            if (error) {
+              console.error('Could not mark notifications as read:', error);
+              showToast('Could not update notifications. Please try again.');
+              return;
+            }
+          }
+
+          getVisibleNotifications().forEach(n => {
+            n.unread = false;
+          });
+
           state.notifDropdownOpen = false;
           saveState();
           renderApp();
