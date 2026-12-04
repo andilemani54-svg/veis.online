@@ -1945,6 +1945,49 @@
               });
           }
 
+          // Load real VEIS connection requests for the signed-in member.
+          if (state.currentUser && supabaseClient) {
+            try {
+              const myId = state.currentUser.id;
+
+              const { data: requests, error } = await supabaseClient
+                .from('veis_connection_requests')
+                .select('*')
+                .or(`requester_id.eq.${myId},recipient_id.eq.${myId}`);
+
+              if (error) throw error;
+
+              state.connectionRequests = requests || [];
+
+              (state.realUsers || []).forEach(member => {
+                const related = state.connectionRequests.filter(
+                  r =>
+                    (r.requester_id === myId && r.recipient_id === member.id) ||
+                    (r.requester_id === member.id && r.recipient_id === myId)
+                );
+
+                const accepted = related.some(r => r.status === 'accepted');
+                const outgoing = related.some(
+                  r => r.requester_id === myId && r.status === 'pending'
+                );
+                const incoming = related.some(
+                  r => r.recipient_id === myId && r.status === 'pending'
+                );
+
+                member.connected = accepted;
+                member.connectionStatus = accepted
+                  ? 'connected'
+                  : outgoing
+                    ? 'outgoing'
+                    : incoming
+                      ? 'incoming'
+                      : 'none';
+              });
+            } catch (error) {
+              console.error('VEIS connection requests could not load:', error);
+            }
+          }
+
           startVEISOnlineHeartbeat();
 
           // Get the personalized post order from Supabase.
