@@ -1850,6 +1850,86 @@
         });
       }
 
+      function mapVEISNotification(row) {
+        return {
+          id: row.id,
+          dbId: row.id,
+          recipientId: row.user_id,
+          type: 'activity',
+          activityType: row.notification_type,
+          title: row.title,
+          text: row.message,
+          time: new Date(row.created_at).toLocaleString(),
+          unread: !row.read_at,
+          metadata: row.metadata || {}
+        };
+      }
+
+      async function loadVEISNotifications() {
+        if (!state.currentUser?.id || !supabaseClient) return;
+
+        const { data, error } = await supabaseClient
+          .from('notifications')
+          .select('*')
+          .eq('user_id', state.currentUser.id)
+          .order('created_at', { ascending: false })
+          .limit(100);
+
+        if (error) {
+          console.error('VEIS notifications load error:', error);
+          return;
+        }
+
+        const saved = (data || []).map(mapVEISNotification);
+
+        const local = (state.notifications || [])
+          .filter(n => !n.dbId);
+
+        state.notifications = [...saved, ...local];
+      }
+
+      function startVEISNotificationRealtime() {
+        if (!supabaseClient || !state.currentUser?.id) return;
+
+        const userId = state.currentUser.id;
+
+        if (window.__veisNotificationChannelUserId === userId) return;
+
+        if (window.__veisNotificationChannel) {
+          supabaseClient.removeChannel(
+            window.__veisNotificationChannel
+          );
+        }
+
+        window.__veisNotificationChannelUserId = userId;
+
+        window.__veisNotificationChannel = supabaseClient
+          .channel(`veis-notifications-${userId}`)
+          .on(
+            'postgres_changes',
+            {
+              event: 'INSERT',
+              schema: 'public',
+              table: 'notifications',
+              filter: `user_id=eq.${userId}`
+            },
+            payload => {
+              const notification = mapVEISNotification(payload.new);
+
+              if (!(state.notifications || []).some(
+                n => n.id === notification.id
+              )) {
+                state.notifications.unshift(notification);
+              }
+
+              renderHeaderControls();
+              renderApp();
+              showToast('You have a new VEIS notification.');
+            }
+          )
+          .subscribe();
+      }
+
       async function syncWithSupabase() {
         if (!supabaseClient) return;
         try {
@@ -2054,6 +2134,9 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
   const botPosts = state.posts.filter(p => p.isBot);
   state.posts = [...mappedPosts, ...botPosts];
           }
+
+          await loadVEISNotifications();
+          startVEISNotificationRealtime();
 
           syncCelebrationNotifications();
           saveState();
