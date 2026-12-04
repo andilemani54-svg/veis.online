@@ -7947,24 +7947,63 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
         if (e.target.id === 'createGroupForm') {
           e.preventDefault();
-          if (!state.currentUser) return;
+
+          if (!state.currentUser) {
+            showAuthModal('login');
+            return;
+          }
+
+          if (!supabaseClient) {
+            showToast('Groups are temporarily unavailable. Please try again.');
+            return;
+          }
+
           const name = document.getElementById('groupNameInput')?.value.trim() || '';
           const category = document.getElementById('groupCategoryInput')?.value || 'Business';
           const description = document.getElementById('groupDescInput')?.value.trim() || '';
-          if (!name || !description) return;
 
-          state.groups.unshift({
-            id: 'grp-' + Date.now(),
-            name,
-            category,
-            membersCount: 1,
-            joined: true,
-            description
-          });
-          saveState();
-          closeModal();
-          renderApp();
-          showToast(`Group "${name}" created!`);
+          if (!name || !description) {
+            showToast('Please enter a group name and description.');
+            return;
+          }
+
+          const submitButton = e.target.querySelector('button[type="submit"]');
+          const originalButtonText = submitButton?.textContent || 'Create Group';
+
+          if (submitButton) {
+            submitButton.disabled = true;
+            submitButton.textContent = 'Creating...';
+          }
+
+          try {
+            const { data: createdGroup, error } = await supabaseClient
+              .from('veis_groups')
+              .insert({
+                owner_id: state.currentUser.id,
+                name,
+                category,
+                description,
+                visibility: 'public'
+              })
+              .select()
+              .single();
+
+            if (error) throw error;
+
+            await loadVEISGroups();
+            closeModal();
+            renderApp();
+            showToast(`Group "${createdGroup.name}" created successfully!`);
+          } catch (error) {
+            console.error('VEIS group creation failed:', error);
+            showToast(error?.message || 'Could not create the group. Please try again.');
+          } finally {
+            if (submitButton) {
+              submitButton.disabled = false;
+              submitButton.textContent = originalButtonText;
+            }
+          }
+
           return;
         }
 
