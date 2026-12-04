@@ -1790,6 +1790,65 @@
         return recipients.length;
       }
 
+
+      async function refreshVEISOnlineMembers() {
+        if (!supabaseClient) return;
+
+        const { data, error } = await supabaseClient
+          .from('veis_public_profiles')
+          .select('id,last_seen_at')
+          .limit(100);
+
+        if (error || !Array.isArray(data)) return;
+
+        const onlineById = new Map(
+          data.map(p => [
+            p.id,
+            !!p.last_seen_at &&
+              Date.now() - new Date(p.last_seen_at).getTime() < 120000
+          ])
+        );
+
+        state.realUsers = (state.realUsers || []).map(user => ({
+          ...user,
+          isOnline: !!onlineById.get(user.id)
+        }));
+
+        document.querySelectorAll('[data-member-presence-dot]').forEach(dot => {
+          const online = !!onlineById.get(dot.getAttribute('data-member-presence-dot'));
+          dot.className = `absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ${
+            online ? 'bg-emerald-500' : 'bg-slate-400'
+          } ring-2 ring-white`;
+          dot.title = online ? 'Online' : 'Offline';
+        });
+      }
+
+      function startVEISOnlineHeartbeat() {
+        if (!supabaseClient || !state.currentUser?.id) return;
+        if (window.__veisOnlineHeartbeatTimer) return;
+
+        const updatePresence = async () => {
+          if (document.visibilityState === 'hidden') return;
+
+          const { error } = await supabaseClient
+            .from('profiles')
+            .update({ last_seen_at: new Date().toISOString() })
+            .eq('id', state.currentUser.id);
+
+          if (!error) {
+            state.currentUser.isOnline = true;
+            await refreshVEISOnlineMembers();
+          }
+        };
+
+        updatePresence();
+        window.__veisOnlineHeartbeatTimer = setInterval(updatePresence, 45000);
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') updatePresence();
+        });
+      }
+
       async function syncWithSupabase() {
         if (!supabaseClient) return;
         try {
@@ -1875,6 +1934,7 @@
                   subscription: p.subscription || 'free',
                   connected: !!prev?.connected,
                   avatarUrl: p.avatar_url || '',
+                  isOnline: !!p.last_seen_at && Date.now() - new Date(p.last_seen_at).getTime() < 120000,
                   coverUrl: p.cover_url || prev?.coverUrl || '',
                   birthday: p.birthday || prev?.birthday || '',
                   businessAnniversary: p.business_anniversary || prev?.businessAnniversary || '',
@@ -1883,6 +1943,8 @@
                 };
               });
           }
+
+          startVEISOnlineHeartbeat();
 
           // Get the personalized post order from Supabase.
 // If ranking is unavailable, fall back to newest posts.
@@ -1999,11 +2061,21 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         const avatarUrl = person?.avatarUrl || person?.authorAvatar || (person?.isBot ? veisBotAvatar(avatarName) : '');
         const initials = escapeHtml(person?.initials || person?.authorInitials || getInitials(person?.name || person?.authorName || 'U'));
         const bgClass = person?.isBot ? 'bg-slate-800' : 'bg-[#2255D6]';
-        if (avatarUrl) {
-          return `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(person?.name || 'Avatar')}" class="${sizeClass} rounded-full object-cover shrink-0 border border-slate-200" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
-                  <div style="display:none;" class="${sizeClass} rounded-full ${bgClass} text-white font-bold items-center justify-center shrink-0">${initials}</div>`;
-        }
-        return `<div class="${sizeClass} rounded-full ${bgClass} text-white font-bold flex items-center justify-center shrink-0">${initials}</div>`;
+
+        const presenceId = person?.id || person?.authorId || '';
+        const showPresence = !!presenceId && !person?.isBot;
+        const isOnline = !!person?.isOnline;
+
+        const avatar = avatarUrl
+          ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(person?.name || 'Avatar')}" class="${sizeClass} rounded-full object-cover shrink-0 border border-slate-200" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+             <div style="display:none;" class="${sizeClass} rounded-full ${bgClass} text-white font-bold items-center justify-center shrink-0">${initials}</div>`
+          : `<div class="${sizeClass} rounded-full ${bgClass} text-white font-bold flex items-center justify-center shrink-0">${initials}</div>`;
+
+        const dot = showPresence
+          ? `<span data-member-presence-dot="${escapeHtml(presenceId)}" title="${isOnline ? 'Online' : 'Offline'}" class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-slate-400'} ring-2 ring-white"></span>`
+          : '';
+
+        return `<span class="relative inline-flex shrink-0">${avatar}${dot}</span>`;
       }
 
       const SOCIAL_PLATFORMS = [
