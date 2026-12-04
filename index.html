@@ -2026,6 +2026,29 @@
         };
       }
 
+      function sortVEISDirectMessageState() {
+        const timestamp = message => {
+          const value = message?.createdAt || message?.created_at;
+          const parsed = value ? Date.parse(value) : 0;
+          return Number.isFinite(parsed) ? parsed : 0;
+        };
+
+        (state.messages || []).forEach(chat => {
+          chat.thread = Array.isArray(chat.thread) ? chat.thread : [];
+          chat.thread.sort((a, b) => timestamp(a) - timestamp(b));
+        });
+
+        state.messages.sort((a, b) => {
+          const aLatest = a.thread.length
+            ? timestamp(a.thread[a.thread.length - 1])
+            : 0;
+          const bLatest = b.thread.length
+            ? timestamp(b.thread[b.thread.length - 1])
+            : 0;
+          return bLatest - aLatest;
+        });
+      }
+
       async function loadVEISDirectMessages() {
         const myId = state.currentUser?.id;
         if (!myId || !supabaseClient) return;
@@ -2112,8 +2135,41 @@
               console.error('VEIS read receipts error:', receiptError);
             }
           }
+
+          // Load genuine read receipts for messages sent by this member.
+          const outgoingRows = rows.filter(row => row.sender_id === myId);
+
+          if (outgoingRows.length) {
+            const outgoingIds = outgoingRows.map(row => row.id);
+
+            const { data: readReceipts, error: readReceiptError } = await supabaseClient
+              .from('message_receipts')
+              .select('message_id,user_id,read_at')
+              .in('message_id', outgoingIds);
+
+            if (readReceiptError) {
+              console.error('VEIS outgoing read receipts error:', readReceiptError);
+            } else {
+              const receiptMap = new Map(
+                (readReceipts || []).map(receipt => [
+                  `${receipt.message_id}:${receipt.user_id}`,
+                  receipt.read_at
+                ])
+              );
+
+              (state.messages || []).forEach(chat => {
+                (chat.thread || []).forEach(message => {
+                  if (message.senderId === myId && message.dbId) {
+                    message.readAt =
+                      receiptMap.get(`${message.dbId}:${message.receiverId}`) || null;
+                  }
+                });
+              });
+            }
+          }
         }
 
+        sortVEISDirectMessageState();
         saveState();
         if (state.route === 'messages') renderApp();
       }
@@ -2148,6 +2204,7 @@
           chat.thread.push(mapped);
         }
 
+        sortVEISDirectMessageState();
         saveState();
         return mapped;
       }
@@ -2193,6 +2250,7 @@
                 ignoreDuplicates: true
               });
 
+            sortVEISDirectMessageState();
             saveState();
             renderApp();
             showToast(`New message from ${message.partnerName}`);
@@ -5710,8 +5768,10 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                   <!-- Messages Feed Area -->
                   <div id="chatMessagesScroll" class="flex-1 p-4 sm:p-6 space-y-3 overflow-y-auto custom-scroll">
                     ${activeChat.thread.length > 0 ? activeChat.thread.map((m, idx) => {
-                      const myName = state.currentUser ? state.currentUser.name : '';
-                      const isMine = m.from === myName || m.from === 'You';
+                      const myId = state.currentUser?.id;
+                      const isMine = m.senderId
+                        ? m.senderId === myId
+                        : (m.from === 'You' || m.from === state.currentUser?.name);
                       const msgType = m.msgType || 'text';
 
                       let innerBubbleHtml = '';
@@ -5771,7 +5831,10 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                                 ${m.reaction ? `<span class="px-1.5 py-0.5 rounded-full text-xs ${isMine ? 'bg-white/20' : 'bg-slate-100'}">${escapeHtml(m.reaction)}</span>` : ''}
                                 <button type="button" data-action="react-chat-msg" data-chat-id="${escapeHtml(activeChat.id)}" data-msg-idx="${idx}" title="React" class="opacity-70 hover:opacity-100 text-[11px] px-1 rounded">👍</button>
                               </div>
-                              <p class="text-[10px] ${isMine ? 'text-blue-200' : 'text-[#64748B]'}">${escapeHtml(m.time)} ${isMine ? '• ✓✓' : ''}</p>
+                              <p class="text-[10px] ${isMine ? 'text-blue-200' : 'text-[#64748B]'}">
+                                ${escapeHtml(m.time)}
+                                ${isMine ? (m.readAt ? '• ✓✓' : '• ✓') : ''}
+                              </p>
                             </div>
                           </div>
                         </div>
