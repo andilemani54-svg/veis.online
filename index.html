@@ -798,7 +798,11 @@
             mount?.querySelector(`[data-participant="${CSS.escape(participant.identity)}"]`)?.remove();
             document.querySelectorAll(`[data-veis-audio-participant="${CSS.escape(participant.identity)}"]`).forEach(el => el.remove());
           });
-          await room.connect(tokenData.serverUrl || cfg.serverUrl, accessToken);
+          const liveKitServerUrl = tokenData.serverUrl || cfg.serverUrl;
+          if (!liveKitServerUrl || !/^wss?:\/\//i.test(liveKitServerUrl)) {
+            throw new Error('The Live service did not provide a valid LiveKit server URL. Configure VEIS_LIVEKIT_SERVER_URL or return serverUrl from the secure token function.');
+          }
+          await room.connect(liveKitServerUrl, accessToken);
           if (mount) mount.innerHTML = '';
           for (const participant of room.remoteParticipants.values()) {
             for (const publication of participant.trackPublications.values()) if (publication.track) attachTrack(publication.track, participant, false);
@@ -835,7 +839,7 @@
         showToast('Disconnected from the live media room.');
       }
 
-      const ADMIN_EMAIL = 'andile@veis.co.za';
+      const ADMIN_EMAIL = 'andilemani@veis.online';
 
       const DEFAULT_SOCIALS = {
         facebook: '',
@@ -901,7 +905,7 @@
           viewsThreshold: 1000,
           rewardCoinsPerThreshold: 50,
           commissionRate: 0.10,
-          minWithdrawalCoins: 1000,
+          minWithdrawalCoins: 15000,
           packages: [
             { id: 'pkg-starter', name: 'Starter', coins: 500, zar: 5 },
             { id: 'pkg-basic', name: 'Basic', coins: 1000, zar: 10 },
@@ -1211,6 +1215,7 @@
             vCoinConfig: {
               ...base.vCoinConfig,
               ...(parsed.vCoinConfig || {}),
+              minWithdrawalCoins: Math.max(15000, Number(parsed.vCoinConfig?.minWithdrawalCoins || 15000)),
               packages: Array.isArray(parsed.vCoinConfig?.packages) ? parsed.vCoinConfig.packages : base.vCoinConfig.packages,
               gifts: Array.isArray(parsed.vCoinConfig?.gifts) ? parsed.vCoinConfig.gifts : base.vCoinConfig.gifts,
               upgrades: Array.isArray(parsed.vCoinConfig?.upgrades) ? parsed.vCoinConfig.upgrades : base.vCoinConfig.upgrades,
@@ -1488,14 +1493,15 @@
         try {
           const { error: insertError } = await supabaseClient
             .from('post_views')
-            .insert({
+            .upsert({
               post_id: post.id,
               viewer_id: state.currentUser.id,
               session_id: getVEISViewSessionId()
-            });
+            }, { onConflict: 'post_id,viewer_id', ignoreDuplicates: true });
 
-          // A duplicate means this member/session has already been counted.
-          if (insertError && insertError.code !== '23505') {
+          // The database unique key (post_id, viewer_id) prevents repeat
+          // counting across tabs, browser sessions, and devices.
+          if (insertError) {
             console.warn('Could not save VEIS post view:', insertError);
             return false;
           }
@@ -1574,7 +1580,7 @@
         const rate = Number(state.vCoinConfig?.exchangeRateCoinsPerZar || 100);
         const threshold = Number(state.vCoinConfig?.viewsThreshold || 1000);
         const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 50);
-        const minWd = Number(state.vCoinConfig?.minWithdrawalCoins || 1000);
+        const minWd = Math.max(15000, Number(state.vCoinConfig?.minWithdrawalCoins || 15000));
         return `
           <div class="space-y-3 text-xs sm:text-sm text-[#334155] leading-relaxed">
             <div class="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E6ECF5]">
@@ -4331,7 +4337,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           const rate = Number(state.vCoinConfig?.exchangeRateCoinsPerZar || 100);
           const threshold = Number(state.vCoinConfig?.viewsThreshold || 1000);
           const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 50);
-          const minWd = Number(state.vCoinConfig?.minWithdrawalCoins || 1000);
+          const minWd = Math.max(15000, Number(state.vCoinConfig?.minWithdrawalCoins || 15000));
           const commRate = Number(state.vCoinConfig?.commissionRate ?? 0.10);
           const activeSubTab = state.walletSubTab || 'statement';
           const myPosts = state.currentUser ? state.posts.filter(p => p.authorId === state.currentUser.id) : state.posts;
@@ -4534,7 +4540,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                     </div>
                     <div>
                       <label class="block text-[11px] font-bold text-[#475569] mb-1">Min Withdrawal (Earned VC)</label>
-                      <input id="cfgMinWdInput" type="number" min="100" value="${minWd}" class="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] text-xs font-bold" />
+                      <input id="cfgMinWdInput" type="number" min="15000" value="${minWd}" class="w-full px-3 py-2 rounded-xl border border-[#E2E8F0] text-xs font-bold" />
                     </div>
                     <div class="sm:col-span-2 lg:col-span-4 flex justify-end">
                       <button type="submit" class="px-5 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Save Economy Settings</button>
@@ -7340,7 +7346,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             state.currentUser.isApprovedMentor = isApproved;
             state.currentUser.mentorSpecialty = isApproved ? app.specialty : '';
           }
-          const targetRealUser = (state.realUsers || []).find(u => u.id === app.userId || (u.email && app.email && app.email.toLowerCase() === app.email.toLowerCase()));
+          const targetRealUser = (state.realUsers || []).find(u => u.id === app.userId || (u.email && app.email && u.email.toLowerCase() === app.email.toLowerCase()));
           if (targetRealUser) {
             targetRealUser.isApprovedMentor = isApproved;
             targetRealUser.mentorSpecialty = isApproved ? app.specialty : '';
@@ -9374,7 +9380,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           const nextRate = Math.max(1, Number(document.getElementById('cfgRateInput')?.value || 100));
           const nextThreshold = Math.max(10, Number(document.getElementById('cfgThresholdInput')?.value || 1000));
           const nextReward = Math.max(1, Number(document.getElementById('cfgRewardInput')?.value || 50));
-          const nextMinWd = Math.max(100, Number(document.getElementById('cfgMinWdInput')?.value || 1000));
+          const nextMinWd = Math.max(15000, Number(document.getElementById('cfgMinWdInput')?.value || 15000));
 
           state.vCoinConfig.exchangeRateCoinsPerZar = nextRate;
           state.vCoinConfig.viewsThreshold = nextThreshold;
