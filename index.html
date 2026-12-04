@@ -3449,6 +3449,140 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         `;
       }
 
+      async function handleConnectionAction(action, memberId) {
+        if (!state.currentUser || !supabaseClient) {
+          showAuthModal('login');
+          return;
+        }
+
+        const myId = state.currentUser.id;
+        const member = (state.realUsers || []).find(m => m.id === memberId);
+
+        if (!member || member.isBot || memberId === myId) {
+          showToast('Connection requests are available between registered members only.');
+          return;
+        }
+
+        const related = (state.connectionRequests || []).filter(r =>
+          (r.requester_id === myId && r.recipient_id === memberId) ||
+          (r.requester_id === memberId && r.recipient_id === myId)
+        );
+
+        let request = null;
+        let nextStatus = null;
+
+        if (action === 'send-connection-request') {
+          if (member.connectionStatus !== 'none') {
+            showToast('A connection request or connection already exists.');
+            return;
+          }
+
+          const { data, error } = await supabaseClient
+            .from('veis_connection_requests')
+            .insert({
+              requester_id: myId,
+              recipient_id: memberId,
+              status: 'pending'
+            })
+            .select()
+            .single();
+
+          if (error) {
+            console.error('Connection request error:', error);
+            showToast(error.code === '23505'
+              ? 'There is already an active request between you.'
+              : 'Could not send the connection request. Please try again.');
+            return;
+          }
+
+          request = data;
+          nextStatus = 'outgoing';
+
+        } else {
+          if (action === 'accept-connection-request') {
+            request = related.find(r =>
+              r.requester_id === memberId &&
+              r.recipient_id === myId &&
+              r.status === 'pending'
+            );
+            nextStatus = 'connected';
+          } else if (action === 'decline-connection-request') {
+            request = related.find(r =>
+              r.requester_id === memberId &&
+              r.recipient_id === myId &&
+              r.status === 'pending'
+            );
+            nextStatus = 'none';
+          } else if (action === 'cancel-connection-request') {
+            request = related.find(r =>
+              r.requester_id === myId &&
+              r.recipient_id === memberId &&
+              r.status === 'pending'
+            );
+            nextStatus = 'none';
+          }
+
+          if (!request) {
+            showToast('This pending request could not be found. Refresh and try again.');
+            return;
+          }
+
+          const newStatus = action === 'accept-connection-request'
+            ? 'accepted'
+            : action === 'decline-connection-request'
+              ? 'declined'
+              : 'cancelled';
+
+          const now = new Date().toISOString();
+
+          const { data, error } = await supabaseClient
+            .from('veis_connection_requests')
+            .update({
+              status: newStatus,
+              updated_at: now,
+              responded_at: now
+            })
+            .eq('id', request.id)
+            .eq('status', 'pending')
+            .select()
+            .single();
+
+          if (error) {
+            console.error('Connection update error:', error);
+            showToast('Could not update this request. Please refresh and try again.');
+            return;
+          }
+
+          request = data;
+        }
+
+        const existingIndex = (state.connectionRequests || [])
+          .findIndex(r => r.id === request.id);
+
+        if (existingIndex >= 0) {
+          state.connectionRequests[existingIndex] = request;
+        } else {
+          state.connectionRequests = [
+            ...(state.connectionRequests || []),
+            request
+          ];
+        }
+
+        member.connectionStatus = nextStatus;
+        member.connected = nextStatus === 'connected';
+
+        renderApp();
+
+        const messages = {
+          'send-connection-request': 'Connection request sent.',
+          'accept-connection-request': 'Connection request accepted.',
+          'decline-connection-request': 'Connection request declined.',
+          'cancel-connection-request': 'Connection request cancelled.'
+        };
+
+        showToast(messages[action] || 'Connection updated.');
+      }
+
       function renderConnectView() {
         const realMembers = state.realUsers || [];
         const botMembers = state.bots || [];
@@ -7547,16 +7681,14 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           } else {
             navigateTo('profile', id);
           }
-        } else if (action === 'toggle-connect') {
+        } else if (
+          action === 'send-connection-request' ||
+          action === 'accept-connection-request' ||
+          action === 'decline-connection-request' ||
+          action === 'cancel-connection-request'
+        ) {
           const id = actionTarget.getAttribute('data-id');
-          const member = (state.realUsers || []).find(m => m.id === id) || (state.bots || []).find(m => m.id === id);
-          if (member) {
-            member.connected = !member.connected;
-            syncCelebrationNotifications();
-            saveState();
-            renderApp();
-            showToast(member.connected ? `Following ${member.name}` : `Unfollowed ${member.name}`);
-          }
+          await handleConnectionAction(action, id);
         } else if (action === 'message-member') {
           if (!state.currentUser) {
             showAuthModal('login');
