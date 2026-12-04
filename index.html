@@ -2014,6 +2014,8 @@
           fileName: row.attachment_name || '',
           filePath: row.attachment_path || '',
           fileMime: row.attachment_mime || '',
+          fileIsImage: (row.attachment_mime || '').startsWith('image/'),
+          readAt: null,
           fileSize: row.attachment_size
             ? `${Math.max(1, Math.round(row.attachment_size / 1024))} KB`
             : '',
@@ -2207,6 +2209,127 @@
         saveState();
       }
 
+      function getUnreadDirectMessageCount(chat = null) {
+        const myId = state.currentUser?.id;
+        if (!myId) return 0;
+        const chats = chat ? [chat] : (state.messages || []);
+        return chats.reduce((total, item) => total + (item.thread || []).filter(message =>
+          message.dbId && message.receiverId === myId && !message.readAt
+        ).length, 0);
+      }
+
+      async function sendVEISStoredMessage(chat, file, messageType, duration = null) {
+        const myId = state.currentUser?.id;
+        if (!myId || !chat?.partnerId || !file || !supabaseClient) {
+          throw new Error('A signed-in member and recipient are required.');
+        }
+        if (file.size > 25 * 1024 * 1024) {
+          throw new Error('Files cannot exceed 25 MB.');
+        }
+        const safeName = String(file.name || 'attachment');
+        const extension = safeName.includes('.')
+          ? safeName.split('.').pop().replace(/[^a-zA-Z0-9]/g, '').toLowerCase()
+          : (messageType === 'voice' ? 'webm' : 'bin');
+        const uniqueId = (window.crypto && typeof window.crypto.randomUUID === 'function')
+          ? window.crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const filePath = `${myId}/${Date.now()}-${uniqueId}.${extension || 'bin'}`;
+
+        const { error: uploadError } = await supabaseClient.storage
+          .from('veis-direct-message-files')
+          .upload(filePath, file, {
+            contentType: file.type || 'application/octet-stream',
+            upsert: false
+          });
+        if (uploadError) throw uploadError;
+
+        const payload = {
+          sender_id: myId,
+          sender_name: state.currentUser.name || 'VEIS Member',
+          receiver_id: chat.partnerId,
+          receiver_name: chat.partnerName || 'VEIS Member',
+          content: '',
+          message_type: messageType,
+          attachment_path: filePath,
+          attachment_name: safeName,
+          attachment_mime: file.type || 'application/octet-stream',
+          attachment_size: file.size,
+          voice_duration_seconds: duration
+        };
+
+        const { data, error } = await supabaseClient
+          .from('messages')
+          .insert(payload)
+          .select('*')
+          .single();
+        if (error) {
+          const { error: cleanupError } = await supabaseClient.storage
+            .from('veis-direct-message-files')
+            .remove([filePath]);
+          if (cleanupError) console.error('VEIS orphan attachment cleanup failed:', cleanupError);
+          throw error;
+        }
+
+        const mapped = mapVEISDirectMessage(data);
+        if (!chat.thread.some(item => item.dbId === data.id)) chat.thread.push(mapped);
+        sortVEISDirectMessageState();
+        saveState();
+        return mapped;
+      }
+
+      async function openVEISMessageAttachment(message) {
+        if (!message?.filePath || !supabaseClient) {
+          showToast('Attachment unavailable.');
+          return;
+        }
+        const { data, error } = await supabaseClient.storage
+          .from('veis-direct-message-files')
+          .createSignedUrl(message.filePath, 60);
+        if (error || !data?.signedUrl) {
+          console.error('VEIS attachment download error:', error);
+          showToast('Could not open this attachment.');
+          return;
+        }
+        const link = document.createElement('a');
+        link.href = data.signedUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.download = message.fileName || 'attachment';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+
+      async function openVEISMessageVoiceNote(message) {
+        if (!message?.filePath || !supabaseClient) {
+          showToast('Voice note unavailable.');
+          return;
+        }
+        const { data, error } = await supabaseClient.storage
+          .from('veis-direct-message-files')
+          .createSignedUrl(message.filePath, 60);
+        if (error || !data?.signedUrl) {
+          console.error('VEIS voice playback error:', error);
+          showToast('Could not load voice note.');
+          return;
+        }
+        try {
+          if (window.__veisActiveVoiceAudio) {
+            window.__veisActiveVoiceAudio.pause();
+            window.__veisActiveVoiceAudio = null;
+          }
+          const audio = new Audio(data.signedUrl);
+          window.__veisActiveVoiceAudio = audio;
+          audio.addEventListener('ended', () => {
+            if (window.__veisActiveVoiceAudio === audio) window.__veisActiveVoiceAudio = null;
+          }, { once: true });
+          await audio.play();
+        } catch (playError) {
+          console.error('VEIS audio playback error:', playError);
+          showToast('Audio playback could not start.');
+        }
+      }
+
       async function sendVEISDirectTextMessage(chat, messageText) {
         const myId = state.currentUser?.id;
         const cleanText = String(messageText || '').trim();
@@ -2285,7 +2408,7 @@
           }
 
           saveState();
-          if (state.currentRoute === 'messages') renderApp();
+          renderApp();
 
           if (row.receiver_id === myId && !chatIsOpen) {
             showToast(`New message from ${message.partnerName}`);
@@ -2784,6 +2907,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
         const visibleNotifications = getVisibleNotifications();
         const unreadCount = visibleNotifications.filter(n => n.unread).length;
+        const unreadMessageCount = getUnreadDirectMessageCount();
         const notifDropdown = state.notifDropdownOpen
           ? `
           <div class="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-xl border border-[#E6ECF5] z-50 overflow-hidden">
@@ -2838,8 +2962,9 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             ${notifDropdown}
           </div>
 
-          <button type="button" data-route="messages" aria-label="Direct Messages" class="p-2 rounded-xl ${state.currentRoute === 'messages' ? 'bg-[#EFF6FF] text-[#2255D6]' : 'text-[#334155] hover:bg-slate-100'} transition">
+          <button type="button" data-route="messages" aria-label="Direct Messages" class="relative p-2 rounded-xl ${state.currentRoute === 'messages' ? 'bg-[#EFF6FF] text-[#2255D6]' : 'text-[#334155] hover:bg-slate-100'} transition">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 0 1-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+            ${unreadMessageCount > 0 ? '<span class="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-[#2255D6] ring-2 ring-white"></span>' : ''}
           </button>
 
           <button type="button" data-route="profile" class="flex items-center gap-2 pl-1 pr-2 py-1 rounded-full hover:bg-slate-100 transition">
@@ -5778,6 +5903,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                                 ${renderSubscriptionBadge(c.partnerSubscription)}
                               </div>
                               ${lastMsg ? `<span class="text-[10px] text-[#64748B] shrink-0">${escapeHtml(lastMsg.time)}</span>` : ''}
+                              ${getUnreadDirectMessageCount(c) > 0 ? '<span class="w-2.5 h-2.5 rounded-full bg-[#2255D6] shrink-0" title="Unread messages"></span>' : ''}
                             </div>
                             <p class="text-xs text-[#64748B] truncate mt-0.5">${escapeHtml(previewText)}</p>
                           </div>
@@ -5862,28 +5988,25 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                       if (msgType === 'vn') {
                         innerBubbleHtml = `
                           <div class="flex items-center gap-3 min-w-[205px]">
-                            <button type="button" data-action="play-voice-note" data-duration="${escapeHtml(m.vnDuration || '0:06')}" class="w-9 h-9 rounded-full ${isMine ? 'bg-white text-[#2255D6]' : 'bg-[#2255D6] text-white'} flex items-center justify-center shrink-0 shadow-xs">
-                              ▶
-                            </button>
+                            <button type="button" data-action="play-voice-note" data-chat-id="${escapeHtml(activeChat.id)}" data-msg-idx="${idx}" class="w-9 h-9 rounded-full ${isMine ? 'bg-white text-[#2255D6]' : 'bg-[#2255D6] text-white'} flex items-center justify-center shrink-0 shadow-xs" aria-label="Play voice note">▶</button>
                             <div class="flex-1">
                               <div class="flex items-center gap-0.5 h-5">
                                 ${[40, 75, 55, 95, 65, 85, 45, 90, 60, 80, 50, 70].map(h => `<span class="w-1 rounded-full ${isMine ? 'bg-white/80' : 'bg-[#2255D6]/75'}" style="height:${h}%"></span>`).join('')}
                               </div>
-                              <p class="text-[10px] font-bold mt-1 ${isMine ? 'text-blue-100' : 'text-[#475569]'}">🎤 Voice Note • ${escapeHtml(m.vnDuration || '0:06')}</p>
+                              <p class="text-[10px] font-bold mt-1 ${isMine ? 'text-blue-100' : 'text-[#475569]'}">🎤 Voice Note • ${escapeHtml(m.vnDuration || '0:00')}</p>
                             </div>
                           </div>
                         `;
                       } else if (msgType === 'file') {
                         innerBubbleHtml = `
                           <div class="space-y-2">
-                            ${m.fileIsImage && m.fileDataUrl ? `<img src="${escapeHtml(m.fileDataUrl)}" alt="${escapeHtml(m.fileName || 'Image')}" class="max-h-56 rounded-xl object-cover border border-white/20" />` : ''}
                             <div class="flex items-center gap-2.5 p-2.5 rounded-xl ${isMine ? 'bg-white/15' : 'bg-slate-100'}">
                               <span class="text-lg">${m.fileIsImage ? '🖼️' : '📄'}</span>
                               <div class="min-w-0 flex-1">
-                                <p class="text-xs font-extrabold truncate">${escapeHtml(m.fileName || 'Document')}</p>
+                                <p class="text-xs font-extrabold truncate">${escapeHtml(m.fileName || 'Attachment')}</p>
                                 <p class="text-[10px] opacity-80">${escapeHtml(m.fileSize || 'Shared File')}</p>
                               </div>
-                              ${m.fileDataUrl ? `<a href="${escapeHtml(m.fileDataUrl)}" download="${escapeHtml(m.fileName || 'file')}" class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${isMine ? 'bg-white text-[#2255D6]' : 'bg-[#2255D6] text-white'} shrink-0">Download</a>` : ''}
+                              ${m.filePath ? `<button type="button" data-action="open-chat-attachment" data-chat-id="${escapeHtml(activeChat.id)}" data-msg-idx="${idx}" class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${isMine ? 'bg-white text-[#2255D6]' : 'bg-[#2255D6] text-white'} shrink-0">Open</button>` : '<span class="text-[10px] opacity-70">Unavailable</span>'}
                             </div>
                             ${m.text ? `<p class="text-sm leading-relaxed">${escapeHtml(m.text)}</p>` : ''}
                           </div>
@@ -8357,33 +8480,100 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           closeModal();
           showToast('Call ended.');
         } else if (action === 'start-voice-note') {
-          state.isRecordingVN = true;
-          state.vnSeconds = 1;
-          clearInterval(window.__vnTimer);
-          window.__vnTimer = setInterval(() => {
-            if (!state.isRecordingVN) {
+          if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+            showToast('Your browser does not support voice recording.');
+            return;
+          }
+          let stream;
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const preferredMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
+              .find(type => MediaRecorder.isTypeSupported(type)) || '';
+            const recorder = new MediaRecorder(stream, preferredMime ? { mimeType: preferredMime } : undefined);
+            window.__veisVNChunks = [];
+            window.__veisVNCancelled = false;
+            const chatId = state.activeChatId;
+            const startedAt = Date.now();
+
+            recorder.ondataavailable = event => {
+              if (event.data && event.data.size > 0) window.__veisVNChunks.push(event.data);
+            };
+            recorder.onerror = event => {
+              console.error('VEIS recorder error:', event.error || event);
+              showToast('Voice recording encountered an error.');
+            };
+            recorder.onstop = async () => {
+              stream.getTracks().forEach(track => track.stop());
               clearInterval(window.__vnTimer);
-              return;
-            }
-            state.vnSeconds = Number(state.vnSeconds || 0) + 1;
+              const chunks = window.__veisVNChunks || [];
+              if (window.__veisVNCancelled || !chunks.length) return;
+              try {
+                const mime = recorder.mimeType || 'audio/webm';
+                const extension = mime.includes('mp4') ? 'm4a' : (mime.includes('ogg') ? 'ogg' : 'webm');
+                const blob = new Blob(chunks, { type: mime });
+                const duration = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+                const file = new File([blob], `veis-voice-note-${Date.now()}.${extension}`, { type: mime });
+                const chat = (state.messages || []).find(item => item.id === chatId);
+                if (!chat) throw new Error('Conversation not found.');
+                await sendVEISStoredMessage(chat, file, 'voice', duration);
+                state.isRecordingVN = false;
+                state.vnSeconds = 0;
+                renderApp();
+                showToast('Voice note sent successfully.');
+              } catch (error) {
+                console.error('VEIS voice-note error:', error);
+                state.isRecordingVN = false;
+                state.vnSeconds = 0;
+                renderApp();
+                showToast(error.message || 'Voice note could not be sent.');
+              }
+            };
+            window.__veisVNRecorder = recorder;
+            window.__veisVNStartedAt = startedAt;
+            recorder.start(250);
+            state.isRecordingVN = true;
+            state.vnSeconds = 0;
+            clearInterval(window.__vnTimer);
+            window.__vnTimer = setInterval(() => {
+              if (!state.isRecordingVN) return;
+              state.vnSeconds = Math.floor((Date.now() - startedAt) / 1000);
+              renderApp();
+            }, 1000);
             renderApp();
-          }, 1000);
-          renderApp();
+          } catch (error) {
+            if (stream) stream.getTracks().forEach(track => track.stop());
+            console.error('VEIS microphone error:', error);
+            showToast('Please allow microphone access to record a voice note.');
+          }
         } else if (action === 'cancel-voice-note') {
+          window.__veisVNCancelled = true;
           state.isRecordingVN = false;
           state.vnSeconds = 0;
           clearInterval(window.__vnTimer);
+          if (window.__veisVNRecorder?.state === 'recording') window.__veisVNRecorder.stop();
           renderApp();
         } else if (action === 'send-voice-note') {
-          // The current recorder is only a timer; no audio is captured or
-          // uploaded yet. Do not create a fake local message.
+          const recorder = window.__veisVNRecorder;
+          if (!recorder || recorder.state !== 'recording') {
+            showToast('No active voice recording.');
+            return;
+          }
           state.isRecordingVN = false;
-          state.vnSeconds = 0;
           clearInterval(window.__vnTimer);
+          recorder.stop();
           renderApp();
-          showToast('Voice notes are not available yet. Secure audio recording and storage still need to be connected.');
         } else if (action === 'play-voice-note') {
-          showToast('Audio playback will be available when secure voice-note storage is connected.');
+          const chatId = actionTarget.getAttribute('data-chat-id');
+          const msgIdx = Number(actionTarget.getAttribute('data-msg-idx'));
+          const chat = (state.messages || []).find(item => item.id === chatId);
+          const message = chat?.thread?.[msgIdx];
+          if (message) await openVEISMessageVoiceNote(message);
+        } else if (action === 'open-chat-attachment') {
+          const chatId = actionTarget.getAttribute('data-chat-id');
+          const msgIdx = Number(actionTarget.getAttribute('data-msg-idx'));
+          const chat = (state.messages || []).find(item => item.id === chatId);
+          const message = chat?.thread?.[msgIdx];
+          if (message) await openVEISMessageAttachment(message);
         } else if (action === 'clear-chat-attachment') {
           state.pendingAttachment = null;
           renderApp();
@@ -9765,13 +9955,6 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
           if (!chat || (!text && !att)) return;
 
-          // Attachments are connected in the next patch. Do not save them
-          // as browser-only messages or pretend they were sent.
-          if (att) {
-            showToast('Please wait for the secure attachment update before sending this file.');
-            return;
-          }
-
           const sendButton = e.target.querySelector('button[type="submit"]');
           try {
             if (sendButton) {
@@ -9779,7 +9962,11 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               sendButton.textContent = 'Sending...';
             }
 
-            await sendVEISDirectTextMessage(chat, text);
+            if (att?.file) {
+              await sendVEISStoredMessage(chat, att.file, att.isImage ? 'image' : 'file');
+              state.pendingAttachment = null;
+            }
+            if (text) await sendVEISDirectTextMessage(chat, text);
             renderApp();
 
             const scrollEl = document.getElementById('chatMessagesScroll');
@@ -9855,17 +10042,36 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         } else if (e.target && e.target.id === 'chatFileAttachmentInput') {
           const file = e.target.files?.[0];
           if (!file) return;
-          const dataUrl = await readFileAsDataUrl(file);
+          if (file.size > 25 * 1024 * 1024) {
+            showToast('Please select a file smaller than 25 MB.');
+            e.target.value = '';
+            return;
+          }
+          const allowedTypes = [
+            'image/jpeg', 'image/png', 'image/webp', 'image/gif',
+            'application/pdf', 'text/plain', 'application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-excel',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'application/vnd.ms-powerpoint',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+          ];
+          if (!allowedTypes.includes(file.type)) {
+            showToast('This file type is not supported.');
+            e.target.value = '';
+            return;
+          }
           const kb = Math.max(1, Math.round(file.size / 1024));
           const sizeLabel = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
           state.pendingAttachment = {
+            file,
             name: file.name,
             size: sizeLabel,
             isImage: file.type.startsWith('image/'),
-            dataUrl
+            mime: file.type
           };
           renderApp();
-          showToast(`Attached "${file.name}"`);
+          showToast(`Ready to send: ${file.name}`);
         }
       });
 
