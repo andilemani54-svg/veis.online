@@ -2067,17 +2067,23 @@
           return;
         }
 
-        // Fetch newest-first so the 500-message limit retains the latest
-        // history, then reverse for chronological display.
-        const rows = (data || []).slice().reverse();
+        // Only use messages belonging to the currently signed-in member.
+        // Never mix browser-only conversations into the real inbox.
+        const rows = (data || [])
+          .filter(row =>
+            row.sender_id === myId ||
+            row.receiver_id === myId
+          )
+          .slice()
+          .reverse();
+
         const ids = rows.map(row => row.id);
 
-        // Keep legacy local-only messages, but replace real DB messages.
-        (state.messages || []).forEach(chat => {
-          chat.thread = (chat.thread || []).filter(message =>
-            !message.dbId && !message.senderId && !message.receiverId
-          );
-        });
+        // Rebuild the inbox from this member's Supabase messages only.
+        // This removes old local-only and incorrectly cached conversations.
+        state.messages = [];
+        state.activeChatId = '';
+        state.mobileChatOpen = false;
 
         rows.forEach(row => {
           const message = mapVEISDirectMessage(row);
@@ -5893,7 +5899,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                           </div>
                         `;
                       } else {
-                        innerBubbleHtml = `<p class="text-sm leading-relaxed">${escapeHtml(m.text)}</p>`;
+                        innerBubbleHtml = `<p class="text-sm leading-relaxed ${isMine ? '!text-white' : '!text-[#0F172A]'}">${escapeHtml(m.text)}</p>`;
                       }
 
                       return `
@@ -5907,7 +5913,6 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                             <div class="flex items-center justify-between gap-3 mt-1">
                               <div class="flex items-center gap-1">
                                 ${m.reaction ? `<span class="px-1.5 py-0.5 rounded-full text-xs ${isMine ? 'bg-white/20' : 'bg-slate-100'}">${escapeHtml(m.reaction)}</span>` : ''}
-                                <button type="button" data-action="react-chat-msg" data-chat-id="${escapeHtml(activeChat.id)}" data-msg-idx="${idx}" title="React" class="opacity-70 hover:opacity-100 text-[11px] px-1 rounded">👍</button>
                               </div>
                               <p class="text-[10px] ${isMine ? 'text-blue-200' : 'text-[#64748B]'}">
                                 ${escapeHtml(m.time)}
@@ -6060,6 +6065,18 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
 
         const route = state.currentRoute;
+
+        // Private messaging must never render without an authenticated member.
+        if (!state.currentUser && route === 'messages') {
+          state.messages = [];
+          state.activeChatId = '';
+          state.mobileChatOpen = false;
+          state.currentRoute = 'home';
+          state.routeParam = null;
+          saveState();
+          renderApp();
+          return;
+        }
         if (
           route === 'groups' &&
           !window.__veisGroupsLoading
@@ -8594,13 +8611,32 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             </div>
           `);
         } else if (action === 'logout') {
-          if (supabaseClient) {
-            supabaseClient.auth.signOut().catch(() => {});
-          }
+          // Immediately remove private messaging data from the visible session.
           state.currentUser = null;
+          state.messages = [];
+          state.activeChatId = '';
+          state.mobileChatOpen = false;
+          state.pendingAttachment = null;
+          state.isRecordingVN = false;
+          state.vnSeconds = 0;
+
+          // Leave the private messaging page immediately.
+          state.currentRoute = 'home';
+          state.routeParam = null;
+          state.searchQuery = '';
+
+          // Clear the session's displayed wallet balance.
           state.vCoinBalance = 0;
+
           saveState();
           renderApp();
+
+          if (supabaseClient) {
+            supabaseClient.auth.signOut().catch(error => {
+              console.error('VEIS sign-out error:', error);
+            });
+          }
+
           showToast('Signed out of VEIS.');
         }
       });
