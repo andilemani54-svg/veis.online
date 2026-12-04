@@ -4984,6 +4984,19 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
 
         const route = state.currentRoute;
+        if (
+          route === 'groups' &&
+          !window.__veisGroupsLoading
+        ) {
+          window.__veisGroupsLoading = true;
+
+          loadVEISGroups().finally(() => {
+            window.__veisGroupsLoading = false;
+            if (state.currentRoute === 'groups') {
+              renderApp();
+            }
+          });
+        }
         if (route === 'business-library' && !window.__veisBusinessLibraryLoaded && !window.__veisBusinessLibraryLoading) {
           window.setTimeout(() => loadBusinessLibrary(), 0);
         }
@@ -5467,6 +5480,71 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             </form>
           </div>
         `);
+      }
+
+
+      async function loadVEISGroups() {
+        if (!supabaseClient || !state.currentUser) {
+          state.groups = [];
+          return;
+        }
+
+        try {
+          const { data: groups, error } = await supabaseClient
+            .from('veis_groups')
+            .select('*')
+            .order('created_at', { ascending: false });
+
+          if (error) throw error;
+
+          const { data: memberships, error: memberError } =
+            await supabaseClient
+              .from('veis_group_members')
+              .select('group_id, status, role')
+              .eq('user_id', state.currentUser.id);
+
+          if (memberError) throw memberError;
+
+          const memberRows = memberships || [];
+
+          state.groups = (groups || []).map(group => {
+            const membership = memberRows.find(
+              m => m.group_id === group.id
+            );
+
+            return {
+              id: group.id,
+              name: group.name,
+              description: group.description,
+              category: group.category,
+              visibility: group.visibility,
+              ownerId: group.owner_id,
+              membersCount: 0,
+              joined: membership?.status === 'active',
+              pending: membership?.status === 'pending',
+              role: membership?.role || 'member'
+            };
+          });
+
+          // Count active members for each group.
+          for (const group of state.groups) {
+            const { count, error: countError } =
+              await supabaseClient
+                .from('veis_group_members')
+                .select('*', { count: 'exact', head: true })
+                .eq('group_id', group.id)
+                .eq('status', 'active');
+
+            if (!countError) {
+              group.membersCount = count || 0;
+            }
+          }
+
+          saveState();
+        } catch (error) {
+          console.error('VEIS Groups loading failed:', error);
+          showToast('Groups could not be loaded. Please refresh.');
+        }
       }
 
       function showCreateGroupModal() {
@@ -6990,13 +7068,53 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         } else if (action === 'open-legal') {
           showLegalModal(actionTarget.getAttribute('data-doc'));
         } else if (action === 'toggle-group') {
-          const grp = state.groups.find(g => g.id === actionTarget.getAttribute('data-id'));
-          if (grp) {
-            grp.joined = !grp.joined;
-            grp.membersCount += grp.joined ? 1 : -1;
-            saveState();
+          if (!state.currentUser) {
+            showAuthModal('login');
+            return;
+          }
+
+          const groupId = actionTarget.getAttribute('data-id');
+          const group = (state.groups || []).find(g => g.id === groupId);
+
+          if (!group || !supabaseClient) return;
+
+          try {
+            if (group.joined || group.pending) {
+              const { error } = await supabaseClient
+                .from('veis_group_members')
+                .delete()
+                .eq('group_id', groupId)
+                .eq('user_id', state.currentUser.id);
+
+              if (error) throw error;
+            } else {
+              const { error } = await supabaseClient
+                .from('veis_group_members')
+                .insert({
+                  group_id: groupId,
+                  user_id: state.currentUser.id,
+                  role: 'member',
+                  status: group.visibility === 'private'
+                    ? 'pending'
+                    : 'active'
+                });
+
+              if (error) throw error;
+            }
+
+            await loadVEISGroups();
             renderApp();
-            showToast(grp.joined ? `Joined ${grp.name}` : `Left ${grp.name}`);
+
+            showToast(
+              group.visibility === 'private' && !group.joined
+                ? 'Membership request submitted.'
+                : group.joined
+                  ? `Left ${group.name}`
+                  : `Joined ${group.name}`
+            );
+          } catch (error) {
+            console.error('Group membership failed:', error);
+            showToast(error.message || 'Could not update group membership.');
           }
         } else if (action === 'toggle-event-rsvp') {
           const ev = state.events.find(x => x.id === actionTarget.getAttribute('data-id'));
