@@ -5613,10 +5613,10 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       function renderVEISGroupDetail() {
         const detail = window.__veisGroupDetail;
         if (!detail || detail.loading || String(detail.groupId || detail.group?.id || '') !== String(state.routeParam || '')) {
-          return `<div class="max-w-4xl mx-auto bg-white rounded-2xl border border-[#E6ECF5] p-8 text-center"><p class="text-sm font-semibold text-[#475569]">Loading group...</p></div>`;
+          return `<div class="max-w-5xl mx-auto rounded-3xl border border-slate-700 bg-slate-900 p-8 text-center text-slate-300">Loading group...</div>`;
         }
         if (detail.error || !detail.group) {
-          return `<div class="max-w-4xl mx-auto space-y-4"><button type="button" data-action="back-to-groups" class="text-sm font-bold text-[#2255D6]">← Back to groups</button><div class="bg-white rounded-2xl border border-rose-200 p-6 text-sm text-rose-700">${escapeHtml(detail.error || 'This group could not be found.')}</div></div>`;
+          return `<div class="max-w-5xl mx-auto space-y-4"><button type="button" data-action="back-to-groups" class="text-sm font-bold text-blue-400">← Back to groups</button><div class="rounded-2xl border border-rose-900 bg-slate-900 p-6 text-sm text-rose-300">${escapeHtml(detail.error || 'This group could not be found.')}</div></div>`;
         }
 
         const group = detail.group;
@@ -5630,80 +5630,102 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         const currentMember = members.find(member => String(member.user_id || member.id || '') === currentUserId);
         const isGroupAdmin = isOwner || ['owner', 'admin'].includes(String(currentMember?.group_role || '').toLowerCase());
         const canPost = joined || isOwner;
+        window.__veisGroupUiState = window.__veisGroupUiState || { reactions: {}, replies: {}, showReplies: {} };
+        const ui = window.__veisGroupUiState;
+        const avatar = (member, size='w-10 h-10') => member.avatar_url
+          ? `<img src="${escapeHtml(member.avatar_url)}" alt="" class="${size} rounded-full object-cover shrink-0 ring-2 ring-slate-900">`
+          : `<div class="${size} rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-extrabold shrink-0 ring-2 ring-slate-900">${escapeHtml((member.full_name || 'M').trim().charAt(0).toUpperCase())}</div>`;
 
         return `
-          <div class="max-w-5xl mx-auto space-y-5">
-            <button type="button" data-action="back-to-groups" class="text-sm font-bold text-[#2255D6] hover:underline">← Back to groups</button>
-            <section class="bg-white rounded-2xl border border-[#E6ECF5] p-5 sm:p-7 shadow-xs">
-              <div class="flex flex-wrap items-start justify-between gap-4">
-                <div class="min-w-0 flex-1">
-                  <div class="flex flex-wrap items-center gap-2 mb-2">
-                    ${group.category ? `<span class="px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#2255D6] text-[11px] font-bold">${escapeHtml(group.category)}</span>` : ''}
-                    <span class="px-2.5 py-1 rounded-full bg-slate-100 text-[#475569] text-[11px] font-bold">${escapeHtml(group.visibility || 'public')}</span>
-                  </div>
-                  <h1 class="text-2xl sm:text-3xl font-extrabold text-[#0F172A]">${escapeHtml(group.name || 'VEIS Group')}</h1>
-                  <p class="text-sm text-[#64748B] mt-2 leading-relaxed">${escapeHtml(group.description || 'A VEIS community group for business collaboration.')}</p>
-                  <p class="text-xs font-semibold text-[#64748B] mt-3">${members.length} ${members.length === 1 ? 'member' : 'members'}</p>
-                </div>
-                <button type="button" data-action="toggle-group" data-id="${escapeHtml(group.id)}" class="px-5 py-2.5 rounded-xl text-xs font-bold ${joined ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : pending ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-[#2255D6] text-white'}">
-                  ${joined ? 'Leave Group' : pending ? 'Cancel Request' : group.visibility === 'private' ? 'Request to Join' : 'Join Group'}
-                </button>
-              </div>
-            </section>
+          <div class="max-w-5xl mx-auto space-y-5 text-slate-100">
+            <button type="button" data-action="back-to-groups" class="text-sm font-bold text-blue-400 hover:text-blue-300">← Back to groups</button>
 
-            <!-- Members are intentionally displayed before discussions, not underneath them. -->
-            <section class="bg-white rounded-2xl border border-[#E6ECF5] p-4 sm:p-5 shadow-xs">
-              <div class="flex items-center justify-between gap-3">
-                <h2 class="text-base font-extrabold text-[#0F172A]">Members (${members.length})</h2>
-                ${isGroupAdmin ? `<span class="text-[10px] font-semibold text-[#64748B]">Group management</span>` : ''}
-              </div>
-              <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                ${members.length ? members.map(member => {
-                  const memberId = member.user_id || member.id || '';
-                  const memberIsOwner = String(member.group_role || '').toLowerCase() === 'owner' || String(memberId) === String(group.owner_id || '');
-                  const canRemove = isGroupAdmin && !!memberId && !memberIsOwner && String(memberId) !== currentUserId;
-                  return `
-                    <div class="flex items-center gap-3 rounded-xl border border-[#EEF2F7] p-3 min-w-0">
-                      ${member.avatar_url ? `<img src="${escapeHtml(member.avatar_url)}" alt="" class="w-10 h-10 rounded-full object-cover shrink-0">` : `<div class="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-xs font-bold text-[#475569] shrink-0">${escapeHtml((member.full_name || 'M').trim().charAt(0).toUpperCase())}</div>`}
-                      <div class="min-w-0 flex-1"><p class="text-sm font-bold text-[#0F172A] truncate">${escapeHtml(member.full_name || 'VEIS Member')}</p><p class="text-[11px] text-[#64748B] truncate">${escapeHtml(member.venture || member.role || 'Member')}</p></div>
-                      ${memberIsOwner ? `<span class="text-[10px] font-bold text-[#2255D6]">Owner</span>` : member.group_role === 'admin' ? `<span class="text-[10px] font-bold text-[#2255D6]">Admin</span>` : ''}
-                      ${canRemove ? `<button type="button" data-action="remove-group-member" data-group-id="${escapeHtml(group.id)}" data-user-id="${escapeHtml(memberId)}" class="text-[10px] font-bold text-rose-600 hover:text-rose-700 shrink-0">Remove</button>` : ''}
+            <section class="overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 shadow-xl">
+              <div class="h-2 bg-gradient-to-r from-blue-600 via-indigo-500 to-cyan-400"></div>
+              <div class="p-5 sm:p-7">
+                <div class="flex flex-wrap items-start justify-between gap-4">
+                  <div class="min-w-0 flex-1">
+                    <div class="mb-3 flex flex-wrap items-center gap-2">
+                      ${group.category ? `<span class="rounded-full bg-blue-950 px-3 py-1 text-xs font-bold text-blue-300">${escapeHtml(group.category)}</span>` : ''}
+                      <span class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold capitalize text-slate-300">${escapeHtml(group.visibility || 'public')}</span>
+                      <span class="rounded-full bg-emerald-950 px-3 py-1 text-xs font-bold text-emerald-300">VEIS community</span>
                     </div>
-                  `;
-                }).join('') : `<p class="text-xs text-[#64748B]">Member information will appear here.</p>`}
+                    <h1 class="text-2xl font-extrabold tracking-tight sm:text-3xl">${escapeHtml(group.name || 'VEIS Group')}</h1>
+                    <p class="mt-2 max-w-2xl text-sm leading-6 text-slate-400">${escapeHtml(group.description || 'A VEIS community for business collaboration.')}</p>
+                  </div>
+                  <button type="button" data-action="toggle-group" data-id="${escapeHtml(group.id)}" class="shrink-0 rounded-xl px-5 py-3 text-sm font-extrabold shadow-sm ${joined ? 'border border-emerald-700 bg-emerald-950 text-emerald-300' : pending ? 'border border-amber-700 bg-amber-950 text-amber-300' : 'bg-blue-600 text-white hover:bg-blue-500'}">
+                    ${joined ? 'Leave group' : pending ? 'Cancel request' : group.visibility === 'private' ? 'Request to join' : 'Join group'}
+                  </button>
+                </div>
+
+                <div class="mt-6 border-t border-slate-800 pt-5">
+                  <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex min-w-0 items-center gap-3">
+                      <div class="flex -space-x-3">
+                        ${members.slice(0,4).map(member => avatar(member, 'w-9 h-9')).join('')}
+                        ${members.length > 4 ? `<span class="flex h-9 w-9 items-center justify-center rounded-full bg-slate-700 text-[10px] font-bold ring-2 ring-slate-900">+${members.length-4}</span>` : ''}
+                      </div>
+                      <div><p class="text-sm font-bold">${members.length} ${members.length === 1 ? 'member' : 'members'}</p><p class="text-xs text-slate-400">People building together</p></div>
+                    </div>
+                    <span class="text-xs font-semibold text-slate-500">${posts.length} ${posts.length === 1 ? 'discussion' : 'discussions'}</span>
+                  </div>
+                  <div class="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    ${members.length ? members.map(member => {
+                      const memberId = member.user_id || member.id || '';
+                      const memberIsOwner = String(member.group_role || '').toLowerCase() === 'owner' || String(memberId) === String(group.owner_id || '');
+                      const memberIsAdmin = String(member.group_role || '').toLowerCase() === 'admin';
+                      const canRemove = isGroupAdmin && !!memberId && !memberIsOwner && String(memberId) !== currentUserId;
+                      return `<div class="flex min-w-0 items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                        ${avatar(member)}
+                        <div class="min-w-0 flex-1"><p class="truncate text-sm font-bold text-slate-100">${escapeHtml(member.full_name || 'VEIS Member')}</p><p class="truncate text-xs text-slate-400">${escapeHtml(member.venture || member.role || 'Member')}</p></div>
+                        ${memberIsOwner ? `<span class="text-[10px] font-bold uppercase tracking-wide text-blue-400">Owner</span>` : memberIsAdmin ? `<span class="text-[10px] font-bold uppercase tracking-wide text-indigo-300">Admin</span>` : ''}
+                        ${canRemove ? `<button type="button" data-action="remove-group-member" data-group-id="${escapeHtml(group.id)}" data-user-id="${escapeHtml(memberId)}" class="text-[11px] font-bold text-rose-400 hover:text-rose-300">Remove</button>` : ''}
+                      </div>`;
+                    }).join('') : `<p class="text-xs text-slate-400">Member profiles will appear here.</p>`}
+                  </div>
+                </div>
               </div>
             </section>
 
-            <div class="space-y-5">
-              ${canPost ? `
-                <form id="veisGroupPostForm" data-group-id="${escapeHtml(group.id)}" class="bg-white rounded-2xl border border-[#E6ECF5] p-4 sm:p-5 space-y-3">
-                  <label for="veisGroupPostContent" class="block text-sm font-extrabold text-[#0F172A]">Share with this group</label>
-                  <textarea id="veisGroupPostContent" name="content" rows="3" maxlength="5000" required placeholder="Share an update, ask a question, or start a business discussion..." class="w-full resize-y rounded-xl border border-[#DCE5F2] p-3 text-sm outline-none focus:border-[#2255D6]"></textarea>
-                  <div class="flex justify-end gap-2"><button type="button" data-action="clear-group-post-text" class="px-4 py-2.5 rounded-xl border border-[#DCE5F2] text-xs font-bold text-[#475569]">Clear</button><button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold hover:bg-[#1B46B8]">Publish to Group</button></div>
+            ${canPost ? `
+              <section class="rounded-3xl border border-slate-700 bg-slate-900 p-4 shadow-lg sm:p-5">
+                <div class="mb-4 flex items-center gap-3">${avatar({full_name:state.currentUser?.name || 'You',avatar_url:state.currentUser?.avatar_url}, 'w-11 h-11')}<div><h2 class="text-sm font-extrabold">Start a discussion</h2><p class="text-xs text-slate-400">Share an update with the group</p></div></div>
+                <form id="veisGroupPostForm" data-group-id="${escapeHtml(group.id)}" class="space-y-3">
+                  <textarea id="veisGroupPostContent" name="content" rows="3" maxlength="5000" required placeholder="What would you like to discuss with this community?" class="w-full resize-y rounded-2xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm leading-6 text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"></textarea>
+                  <div class="flex flex-wrap items-center justify-between gap-2"><span class="text-xs text-slate-500">Keep it useful, respectful and business-focused.</span><div class="flex gap-2"><button type="button" data-action="clear-group-post-text" class="rounded-xl border border-slate-700 px-4 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-800">Clear</button><button type="submit" class="rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-blue-500">Publish discussion</button></div></div>
                 </form>
-              ` : `<div class="bg-white rounded-2xl border border-[#E6ECF5] p-4 text-sm text-[#64748B]">${pending ? 'Your request to join this private group is awaiting approval.' : 'Join this group to publish posts and participate in discussions.'}</div>`}
-
-              <section class="space-y-3">
-                <h2 class="text-base font-extrabold text-[#0F172A]">Group discussions (${posts.length})</h2>
-                ${posts.length ? posts.map(post => {
-                  const postAuthorId = post.user_id || post.author_id || post.created_by || '';
-                  const canDeletePost = !!currentUserId && (String(postAuthorId) === currentUserId || isGroupAdmin);
-                  return `
-                    <article class="bg-white rounded-2xl border border-[#E6ECF5] p-4 sm:p-5">
-                      <div class="flex items-center justify-between gap-3 mb-3">
-                        <div class="flex items-center gap-3 min-w-0">
-                          <div class="w-9 h-9 rounded-full bg-[#EFF6FF] text-[#2255D6] flex items-center justify-center text-xs font-extrabold shrink-0">${escapeHtml((post.author_name || 'M').trim().charAt(0).toUpperCase())}</div>
-                          <div class="min-w-0"><p class="text-sm font-bold text-[#0F172A] truncate">${escapeHtml(post.author_name || 'VEIS Member')}</p><p class="text-[11px] text-[#64748B]">${escapeHtml(post.author_role || 'Member')}${post.created_at ? ' · ' + escapeHtml(new Date(post.created_at).toLocaleString()) : ''}</p></div>
-                        </div>
-                        ${canDeletePost && post.id ? `<button type="button" data-action="delete-group-post" data-group-id="${escapeHtml(group.id)}" data-post-id="${escapeHtml(post.id)}" class="text-[11px] font-bold text-rose-600 hover:text-rose-700 shrink-0">Delete</button>` : ''}
-                      </div>
-                      <p class="text-sm text-[#334155] whitespace-pre-wrap break-words">${escapeHtml(post.content || '')}</p>
-                      ${post.media_url ? (post.media_type === 'image' ? `<img src="${escapeHtml(post.media_url)}" alt="Group post media" loading="lazy" class="mt-3 max-h-96 rounded-xl object-contain">` : `<a href="${escapeHtml(post.media_url)}" target="_blank" rel="noopener noreferrer" class="mt-3 inline-block text-sm font-bold text-[#2255D6]">Open attachment</a>`) : ''}
-                    </article>
-                  `;
-                }).join('') : `<div class="bg-white rounded-2xl border border-[#E6ECF5] p-6 text-sm text-[#64748B]">No discussions yet. Be the first to start one.</div>`}
               </section>
-            </div>
+            ` : `<div class="rounded-2xl border border-slate-700 bg-slate-900 p-4 text-sm text-slate-400">${pending ? 'Your request to join this private group is awaiting approval.' : 'Join this group to publish discussions, react and reply.'}</div>`}
+
+            <section class="space-y-4">
+              <div class="flex flex-wrap items-end justify-between gap-2"><div><h2 class="text-xl font-extrabold tracking-tight">Community discussions</h2><p class="mt-1 text-xs text-slate-400">Ideas, questions and updates from members</p></div><span class="rounded-full bg-slate-800 px-3 py-1 text-xs font-bold text-slate-300">${posts.length} posts</span></div>
+              ${posts.length ? posts.map(post => {
+                const postAuthorId = post.user_id || post.author_id || post.created_by || '';
+                const canDeletePost = !!currentUserId && (String(postAuthorId) === currentUserId || isGroupAdmin);
+                const postId = String(post.id || '');
+                const reaction = ui.reactions[postId] || '';
+                const replies = ui.replies[postId] || [];
+                const showReplies = !!ui.showReplies[postId];
+                return `<article class="overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 shadow-lg">
+                  <div class="p-4 sm:p-5">
+                    <div class="flex items-start justify-between gap-3">
+                      <div class="flex min-w-0 items-center gap-3">${avatar({full_name:post.author_name || 'VEIS Member',avatar_url:post.author_avatar}, 'w-11 h-11')}<div class="min-w-0"><p class="truncate text-sm font-extrabold">${escapeHtml(post.author_name || 'VEIS Member')}</p><p class="mt-0.5 text-xs text-slate-400">${escapeHtml(post.author_role || 'Group member')}${post.created_at ? ' · ' + escapeHtml(new Date(post.created_at).toLocaleString()) : ''}</p></div></div>
+                      ${canDeletePost && post.id ? `<button type="button" data-action="delete-group-post" data-group-id="${escapeHtml(group.id)}" data-post-id="${escapeHtml(post.id)}" class="rounded-lg px-2 py-1 text-xs font-bold text-rose-400 hover:bg-rose-950/50">Delete</button>` : ''}
+                    </div>
+                    <p class="mt-4 whitespace-pre-wrap break-words text-sm leading-7 text-slate-200">${escapeHtml(post.content || '')}</p>
+                    ${post.media_url ? (post.media_type === 'image' ? `<img src="${escapeHtml(post.media_url)}" alt="Group post media" loading="lazy" class="mt-4 max-h-96 rounded-2xl object-contain">` : `<a href="${escapeHtml(post.media_url)}" target="_blank" rel="noopener noreferrer" class="mt-3 inline-block text-sm font-bold text-blue-400">Open attachment</a>`) : ''}
+                    <div class="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+                      <div class="flex flex-wrap gap-2"><button type="button" data-action="group-react" data-post-id="${escapeHtml(postId)}" data-reaction="Like" class="rounded-full px-3 py-2 text-xs font-bold ${reaction === 'Like' ? 'bg-blue-900 text-blue-200' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">👍 ${reaction === 'Like' ? 'Liked' : 'Like'}</button><button type="button" data-action="group-react" data-post-id="${escapeHtml(postId)}" data-reaction="Celebrate" class="rounded-full px-3 py-2 text-xs font-bold ${reaction === 'Celebrate' ? 'bg-amber-950 text-amber-200' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">🎉 Celebrate</button><button type="button" data-action="group-react" data-post-id="${escapeHtml(postId)}" data-reaction="Support" class="rounded-full px-3 py-2 text-xs font-bold ${reaction === 'Support' ? 'bg-emerald-950 text-emerald-200' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">💡 Support</button></div>
+                      <button type="button" data-action="group-reply-toggle" data-post-id="${escapeHtml(postId)}" class="px-2 py-2 text-xs font-bold text-blue-300 hover:text-blue-200">${replies.length} replies · Reply</button>
+                    </div>
+                    ${showReplies ? `<div class="mt-3 space-y-3 rounded-2xl bg-slate-950/70 p-3">
+                      ${replies.map(reply => `<div class="rounded-xl border border-slate-800 p-3"><p class="text-xs font-bold text-slate-200">${escapeHtml(reply.author)}</p><p class="mt-1 whitespace-pre-wrap text-sm text-slate-300">${escapeHtml(reply.content)}</p></div>`).join('')}
+                      <form data-group-reply-form="${escapeHtml(postId)}" class="flex gap-2"><input name="reply" required maxlength="1000" placeholder="Write a reply..." class="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-blue-500"><button type="submit" class="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white">Reply</button></form>
+                    </div>` : ''}
+                  </div>
+                </article>`;
+              }).join('') : `<div class="rounded-3xl border border-dashed border-slate-700 bg-slate-900/70 p-10 text-center"><div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-800 text-xl">💬</div><h3 class="text-sm font-extrabold">The conversation starts here</h3><p class="mt-1 text-xs text-slate-400">Share the first useful update or question with this group.</p></div>`}
+            </section>
           </div>
         `;
       }
@@ -7253,6 +7275,25 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           renderApp();
         } else if (action === 'open-legal') {
           showLegalModal(actionTarget.getAttribute('data-doc'));
+        } else if (action === 'group-react') {
+          const postId = actionTarget.getAttribute('data-post-id');
+          const reaction = actionTarget.getAttribute('data-reaction');
+          if (postId && reaction) {
+            window.__veisGroupUiState = window.__veisGroupUiState || { reactions: {}, replies: {}, showReplies: {} };
+            const ui = window.__veisGroupUiState;
+            ui.reactions[postId] = ui.reactions[postId] === reaction ? '' : reaction;
+            const container = document.getElementById('appViewContainer');
+            if (container) container.innerHTML = renderVEISGroupDetail();
+          }
+        } else if (action === 'group-reply-toggle') {
+          const postId = actionTarget.getAttribute('data-post-id');
+          if (postId) {
+            window.__veisGroupUiState = window.__veisGroupUiState || { reactions: {}, replies: {}, showReplies: {} };
+            const ui = window.__veisGroupUiState;
+            ui.showReplies[postId] = !ui.showReplies[postId];
+            const container = document.getElementById('appViewContainer');
+            if (container) container.innerHTML = renderVEISGroupDetail();
+          }
         } else if (action === 'clear-group-post-text') {
           const postText = document.getElementById('veisGroupPostContent');
           if (postText) { postText.value = ''; postText.focus(); }
@@ -7436,6 +7477,24 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       });
 
       document.addEventListener('submit', async (e) => {
+        const replyForm = e.target.closest ? e.target.closest('[data-group-reply-form]') : null;
+        if (replyForm) {
+          e.preventDefault();
+          if (!state.currentUser) { showAuthModal('login'); return; }
+          const postId = replyForm.getAttribute('data-group-reply-form');
+          const input = replyForm.querySelector('[name="reply"]');
+          const content = (input?.value || '').trim();
+          if (!postId || !content) return;
+          window.__veisGroupUiState = window.__veisGroupUiState || { reactions: {}, replies: {}, showReplies: {} };
+          const ui = window.__veisGroupUiState;
+          ui.replies[postId] = ui.replies[postId] || [];
+          ui.replies[postId].push({ author: state.currentUser.name || 'You', content });
+          ui.showReplies[postId] = true;
+          const container = document.getElementById('appViewContainer');
+          if (container) container.innerHTML = renderVEISGroupDetail();
+          showToast('Reply added in this session. Connect Supabase to save it permanently.');
+          return;
+        }
         if (e.target.id === 'veisGroupPostForm') {
           e.preventDefault();
           await submitVEISGroupPost(e.target);
