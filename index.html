@@ -1417,130 +1417,168 @@
       }
 
       function getVEISViewSessionId() {
-        try {
-          let id = sessionStorage.getItem('veis_view_session_id');
-          if (!id) {
-            id = (window.crypto && crypto.randomUUID)
-              ? crypto.randomUUID()
-              : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-                  const r = Math.random() * 16 | 0;
-                  return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-                });
-            sessionStorage.setItem('veis_view_session_id', id);
-          }
-          return id;
-        } catch (error) {
-          if (!window.__veisViewSessionId) {
-            window.__veisViewSessionId =
-              'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-                const r = Math.random() * 16 | 0;
-                return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-              });
-          }
-          return window.__veisViewSessionId;
-        }
-      }
-
-      async function recordQualifiedPostView(post) {
-        if (!post || !post.id || !state.currentUser || !supabaseClient) return false;
-        if (String(post.authorId) === String(state.currentUser.id)) return false;
-        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(post.id))) return false;
-
-        const sessionKey = `veis_post_view_${post.id}`;
-        try {
-          if (sessionStorage.getItem(sessionKey) === '1') return false;
-        } catch (error) {}
-
-        window.__veisPostViewPending = window.__veisPostViewPending || new Set();
-        if (window.__veisPostViewPending.has(post.id)) return false;
-        window.__veisPostViewPending.add(post.id);
-
-        try {
-          const { error: insertError } = await supabaseClient
-            .from('post_views')
-            .insert({
-              post_id: post.id,
-              viewer_id: state.currentUser.id,
-              session_id: getVEISViewSessionId()
-            });
-
-          // A duplicate means this member/session has already been counted.
-          if (insertError && insertError.code !== '23505') {
-            console.warn('Could not save VEIS post view:', insertError);
-            return false;
-          }
-
-          try { sessionStorage.setItem(sessionKey, '1'); } catch (error) {}
-
-          // The database trigger owns the count. Read it back; never add a
-          // speculative client-side increment that could drift from Supabase.
-          const { data: countRow, error: countError } = await supabaseClient
-            .from('posts')
-            .select('views_count')
-            .eq('id', post.id)
-            .maybeSingle();
-
-          if (countError) {
-            console.warn('Could not refresh VEIS post view count:', countError);
-            return !insertError;
-          }
-
-          if (countRow) {
-            post.views = Number(countRow.views_count || 0);
-            document.querySelectorAll(
-              `[data-post-view-count="${CSS.escape(String(post.id))}"]`
-            ).forEach(el => {
-              el.textContent = Number(post.views).toLocaleString();
-            });
-          }
-          return !insertError;
-        } catch (error) {
-          console.warn('VEIS post view tracking failed:', error);
-          return false;
-        } finally {
-          window.__veisPostViewPending.delete(post.id);
-        }
-      }
-
-      function observeVisiblePostCards() {
-        const cards = document.querySelectorAll('[data-post-card-id]');
-        if (!cards.length || !('IntersectionObserver' in window)) return;
-
-        const observer = new IntersectionObserver(entries => {
-          entries.forEach(async entry => {
-            if (!entry.isIntersecting || entry.intersectionRatio < 0.5) return;
-
-            const postId = entry.target.getAttribute('data-post-card-id');
-            const post = (state.posts || []).find(item => String(item.id) === String(postId));
-            if (!post) {
-              observer.unobserve(entry.target);
-              return;
-            }
-
-            const sessionKey = `veis_post_view_${postId}`;
-            try {
-              if (sessionStorage.getItem(sessionKey) === '1') {
-                observer.unobserve(entry.target);
-                return;
-              }
-            } catch (error) {}
-
-            const saved = await recordQualifiedPostView(post);
-            if (saved) observer.unobserve(entry.target);
+  try {
+    let id = sessionStorage.getItem('veis_view_session_id');
+    if (!id) {
+      id = (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+            const r = Math.random() * 16 | 0;
+            return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
           });
-        }, { threshold: 0.5 });
-
-        cards.forEach(card => {
-          const postId = card.getAttribute('data-post-card-id');
-          let alreadyViewed = false;
-          try {
-            alreadyViewed = sessionStorage.getItem(`veis_post_view_${postId}`) === '1';
-          } catch (error) {}
-          if (!alreadyViewed) observer.observe(card);
+      sessionStorage.setItem('veis_view_session_id', id);
+    }
+    return id;
+  } catch (error) {
+    if (!window.__veisViewSessionId) {
+      window.__veisViewSessionId =
+        'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+          const r = Math.random() * 16 | 0;
+          return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
         });
+    }
+    return window.__veisViewSessionId;
+  }
+}
+
+function getVEISPostViewSessionKey(postId) {
+  const viewerId = state.currentUser?.id;
+  return viewerId
+    ? `veis_post_view_${viewerId}_${postId}`
+    : null;
+}
+
+async function recordQualifiedPostView(post) {
+  if (!post || !post.id || !state.currentUser || !supabaseClient) return false;
+  if (String(post.authorId) === String(state.currentUser.id)) return false;
+
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(post.id))) {
+    return false;
+  }
+
+  const sessionKey = getVEISPostViewSessionKey(post.id);
+
+  try {
+    if (sessionKey && sessionStorage.getItem(sessionKey) === '1') {
+      return true;
+    }
+  } catch (error) {}
+
+  window.__veisPostViewPending = window.__veisPostViewPending || new Set();
+
+  const pendingKey = `${state.currentUser.id}_${post.id}`;
+  if (window.__veisPostViewPending.has(pendingKey)) return false;
+
+  window.__veisPostViewPending.add(pendingKey);
+
+  try {
+    const { error: insertError } = await supabaseClient
+      .from('post_views')
+      .insert({
+        post_id: post.id,
+        viewer_id: state.currentUser.id,
+        session_id: getVEISViewSessionId()
+      });
+
+    // A duplicate means this member has already been counted for this post.
+    if (insertError && insertError.code !== '23505') {
+      console.warn('Could not save VEIS post view:', insertError);
+      return false;
+    }
+
+    try {
+      if (sessionKey) sessionStorage.setItem(sessionKey, '1');
+    } catch (error) {}
+
+    // Supabase owns the count. Always read the actual database value.
+    const { data: countRow, error: countError } = await supabaseClient
+      .from('posts')
+      .select('views_count')
+      .eq('id', post.id)
+      .maybeSingle();
+
+    if (countError) {
+      console.warn('Could not refresh VEIS post view count:', countError);
+      return true;
+    }
+
+    if (countRow) {
+      post.views = Number(countRow.views_count || 0);
+
+      document.querySelectorAll(
+        `[data-post-view-count="${CSS.escape(String(post.id))}"]`
+      ).forEach(el => {
+        el.textContent = Number(post.views).toLocaleString();
+      });
+    }
+
+    // Both a new view and an already-counted duplicate are complete.
+    return true;
+
+  } catch (error) {
+    console.warn('VEIS post view tracking failed:', error);
+    return false;
+  } finally {
+    window.__veisPostViewPending.delete(pendingKey);
+  }
+}
+
+function observeVisiblePostCards() {
+  if (!state.currentUser) return;
+
+  const cards = document.querySelectorAll('[data-post-card-id]');
+  if (!cards.length || !('IntersectionObserver' in window)) return;
+
+  const observer = new IntersectionObserver(entries => {
+    entries.forEach(async entry => {
+      if (!entry.isIntersecting || entry.intersectionRatio < 0.5) return;
+
+      const postId = entry.target.getAttribute('data-post-card-id');
+      const post = (state.posts || []).find(
+        item => String(item.id) === String(postId)
+      );
+
+      if (!post) {
+        observer.unobserve(entry.target);
+        return;
       }
 
-      function getFullVCoinsTermsHtml() {
+      const sessionKey = getVEISPostViewSessionKey(postId);
+
+      try {
+        if (sessionKey && sessionStorage.getItem(sessionKey) === '1') {
+          observer.unobserve(entry.target);
+          return;
+        }
+      } catch (error) {}
+
+      const saved = await recordQualifiedPostView(post);
+
+      if (saved) {
+        observer.unobserve(entry.target);
+      }
+    });
+  }, { threshold: 0.5 });
+
+  cards.forEach(card => {
+    const postId = card.getAttribute('data-post-card-id');
+    const sessionKey = getVEISPostViewSessionKey(postId);
+
+    let alreadyViewed = false;
+
+    try {
+      alreadyViewed = sessionKey
+        ? sessionStorage.getItem(sessionKey) === '1'
+        : false;
+    } catch (error) {}
+
+    if (!alreadyViewed) {
+      observer.observe(card);
+    }
+  });
+}
+
+function getFullVCoinsTermsHtml() {
         const rate = Number(state.vCoinConfig?.exchangeRateCoinsPerZar || 100);
         const threshold = Number(state.vCoinConfig?.viewsThreshold || 1000);
         const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 50);
