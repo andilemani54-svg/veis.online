@@ -1966,6 +1966,270 @@
           .subscribe();
       }
 
+      // VEIS DIRECT MESSAGING — Supabase-backed conversations
+      function ensureVEISChat(memberId, memberName, memberRole) {
+        let chat = (state.messages || []).find(c => c.partnerId === memberId);
+
+        if (!chat) {
+          const member = (state.realUsers || []).find(m => m.id === memberId);
+          chat = {
+            id: 'chat-' + memberId,
+            partnerId: memberId,
+            partnerName: memberName || member?.name || 'VEIS Member',
+            partnerInitials: getInitials(memberName || member?.name || 'VM'),
+            partnerRole: memberRole || member?.role || 'Founder & Entrepreneur',
+            partnerSubscription: member?.subscription || 'free',
+            thread: []
+          };
+          state.messages.unshift(chat);
+        } else {
+          chat.partnerName = memberName || chat.partnerName;
+          chat.partnerRole = memberRole || chat.partnerRole;
+          chat.thread = Array.isArray(chat.thread) ? chat.thread : [];
+        }
+
+        return chat;
+      }
+
+      function mapVEISDirectMessage(row) {
+        const mine = row.sender_id === state.currentUser?.id;
+        const memberId = mine ? row.receiver_id : row.sender_id;
+        const memberName = mine ? row.receiver_name : row.sender_name;
+        const member = (state.realUsers || []).find(m => m.id === memberId);
+
+        return {
+          id: row.id,
+          dbId: row.id,
+          senderId: row.sender_id,
+          receiverId: row.receiver_id,
+          from: row.sender_name || 'VEIS Member',
+          msgType: row.message_type === 'image' ? 'file'
+            : row.message_type === 'voice' ? 'vn'
+            : row.message_type || 'text',
+          text: row.content || '',
+          time: row.created_at
+            ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : '',
+          createdAt: row.created_at,
+          fileName: row.attachment_name || '',
+          filePath: row.attachment_path || '',
+          fileMime: row.attachment_mime || '',
+          fileSize: row.attachment_size
+            ? `${Math.max(1, Math.round(row.attachment_size / 1024))} KB`
+            : '',
+          vnDuration: row.voice_duration_seconds
+            ? `${Math.floor(row.voice_duration_seconds / 60)}:${String(row.voice_duration_seconds % 60).padStart(2, '0')}`
+            : '',
+          partnerId: memberId,
+          partnerName: memberName || member?.name || 'VEIS Member',
+          reaction: ''
+        };
+      }
+
+      async function loadVEISDirectMessages() {
+        const myId = state.currentUser?.id;
+        if (!myId || !supabaseClient) return;
+
+        const { data, error } = await supabaseClient
+          .from('messages')
+          .select('*')
+          .or(`sender_id.eq.${myId},receiver_id.eq.${myId}`)
+          .is('deleted_at', null)
+          .order('created_at', { ascending: true })
+          .limit(300);
+
+        if (error) {
+          console.error('VEIS messages load error:', error);
+          showToast('Your messages could not be loaded. Please refresh.');
+          return;
+        }
+
+        const rows = data || [];
+        const dbIds = new Set(rows.map(row => row.id));
+
+        // Keep local-only legacy conversations for now, but replace their
+        // message threads with the authoritative Supabase history.
+        (state.messages || []).forEach(chat => {
+          chat.thread = (chat.thread || []).filter(message =>
+            !message.dbId && !message.senderId && !message.receiverId
+          );
+        });
+
+        rows.forEach(row => {
+          const message = mapVEISDirectMessage(row);
+          const chat = ensureVEISChat(
+            message.partnerId,
+            message.partnerName,
+            (state.realUsers || []).find(m => m.id === message.partnerId)?.role
+          );
+
+          if (!chat.thread.some(item => item.dbId === row.id)) {
+            chat.thread.push(message);
+          }
+        });
+
+        // Load reactions belonging to the messages visible in this history.
+        if (dbIds.size) {
+          const { data: reactions, error: reactionError } = await supabaseClient
+            .from('message_reactions')
+            .select('message_id,user_id,reaction')
+            .in('message_id', Array.from(dbIds));
+
+          if (reactionError) {
+            console.error('VEIS message reactions load error:', reactionError);
+          } else {
+            const reactionMap = new Map(
+              (reactions || []).map(item => [item.message_id, item])
+            );
+            (state.messages || []).forEach(chat => {
+              (chat.thread || []).forEach(message => {
+                const reaction = reactionMap.get(message.dbId);
+                if (reaction) message.reaction = reaction.reaction;
+              });
+            });
+          }
+
+          // Mark messages addressed to this member as read.
+          const unreadIds = rows
+            .filter(row => row.receiver_id === myId)
+            .map(row => row.id);
+
+          if (unreadIds.length) {
+            const receipts = unreadIds.map(messageId => ({
+              message_id: messageId,
+              user_id: myId,
+              read_at: new Date().toISOString()
+            }));
+
+            const { error: receiptError } = await supabaseClient
+              .from('message_receipts')
+              .upsert(receipts, {
+                onConflict: 'message_id,user_id',
+                ignoreDuplicates: true
+              });
+
+            if (receiptError) {
+              console.error('VEIS read receipts error:', receiptError);
+            }
+          }
+        }
+
+        saveState();
+        if (state.route === 'messages') renderApp();
+      }
+
+      async function sendVEISDirectTextMessage(chat, messageText) {
+        const myId = state.currentUser?.id;
+        const cleanText = String(messageText || '').trim();
+
+        if (!myId || !chat?.partnerId || !cleanText || !supabaseClient) {
+          throw new Error('A signed-in account and message are required.');
+        }
+
+        const payload = {
+          sender_id: myId,
+          sender_name: state.currentUser.name || 'VEIS Member',
+          receiver_id: chat.partnerId,
+          receiver_name: chat.partnerName || 'VEIS Member',
+          content: cleanText,
+          message_type: 'text'
+        };
+
+        const { data, error } = await supabaseClient
+          .from('messages')
+          .insert(payload)
+          .select('*')
+          .single();
+
+        if (error) throw error;
+
+        const mapped = mapVEISDirectMessage(data);
+        if (!chat.thread.some(item => item.dbId === data.id)) {
+          chat.thread.push(mapped);
+        }
+
+        saveState();
+        return mapped;
+      }
+
+      function startVEISDirectMessageRealtime() {
+        const myId = state.currentUser?.id;
+        if (!myId || !supabaseClient) return;
+
+        if (window.__veisDirectMessageChannelUser === myId) return;
+
+        if (window.__veisDirectMessageChannel) {
+          supabaseClient.removeChannel(window.__veisDirectMessageChannel);
+        }
+
+        window.__veisDirectMessageChannelUser = myId;
+        window.__veisDirectMessageChannel = supabaseClient
+          .channel(`veis-direct-messages-${myId}`)
+          .on('postgres_changes', {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'messages',
+            filter: `receiver_id=eq.${myId}`
+          }, async payload => {
+            const row = payload.new;
+            const message = mapVEISDirectMessage(row);
+            const chat = ensureVEISChat(
+              message.partnerId,
+              message.partnerName
+            );
+
+            if (!chat.thread.some(item => item.dbId === row.id)) {
+              chat.thread.push(message);
+            }
+
+            await supabaseClient
+              .from('message_receipts')
+              .upsert({
+                message_id: row.id,
+                user_id: myId,
+                read_at: new Date().toISOString()
+              }, {
+                onConflict: 'message_id,user_id',
+                ignoreDuplicates: true
+              });
+
+            saveState();
+            renderApp();
+            showToast(`New message from ${message.partnerName}`);
+          })
+          .subscribe();
+      }
+
+      async function setVEISMessageReaction(message) {
+        const myId = state.currentUser?.id;
+        if (!myId || !message?.dbId || !supabaseClient) {
+          showToast('This message is not yet synced with VEIS.');
+          return;
+        }
+
+        const reactions = ['👍', '🤝', '🔥', '💼', '❤️'];
+        const currentIndex = reactions.indexOf(message.reaction || '');
+        const nextReaction = reactions[(currentIndex + 1) % reactions.length];
+
+        const { error } = await supabaseClient
+          .from('message_reactions')
+          .upsert({
+            message_id: message.dbId,
+            user_id: myId,
+            reaction: nextReaction
+          }, { onConflict: 'message_id,user_id' });
+
+        if (error) {
+          console.error('VEIS reaction save error:', error);
+          showToast('Your reaction could not be saved.');
+          return;
+        }
+
+        message.reaction = nextReaction;
+        saveState();
+        renderApp();
+      }
+
       async function syncWithSupabase() {
         if (!supabaseClient) return;
         try {
@@ -2105,6 +2369,10 @@
           }
 
           startVEISOnlineHeartbeat();
+
+          // Load actual direct-message history and enable incoming messages.
+          await loadVEISDirectMessages();
+          startVEISDirectMessageRealtime();
 
           // Get the personalized post order from Supabase.
 // If ranking is unavailable, fall back to newest posts.
@@ -7974,15 +8242,13 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         } else if (action === 'react-chat-msg') {
           const chatId = actionTarget.getAttribute('data-chat-id');
           const msgIdx = parseInt(actionTarget.getAttribute('data-msg-idx') || '-1', 10);
-          const chat = state.messages.find(c => c.id === chatId);
-          if (chat && chat.thread && chat.thread[msgIdx]) {
-            const reactions = ['👍', '🤝', '🔥', '💼', '❤️'];
-            const currentR = chat.thread[msgIdx].reaction || '';
-            const nextIdx = (reactions.indexOf(currentR) + 1) % reactions.length;
-            chat.thread[msgIdx].reaction = reactions[nextIdx];
-            saveState();
-            renderApp();
+          const chat = (state.messages || []).find(c => c.id === chatId);
+          const message = chat?.thread?.[msgIdx];
+
+          if (message) {
+            await setVEISMessageReaction(message);
           }
+
         } else if (action === 'save-webinar-calendar') {
           const id = actionTarget.getAttribute('data-id');
           const webinar = state.webinars.find(w => w.id === id);
@@ -9324,39 +9590,44 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
         if (e.target.id === 'quickMessageForm') {
           e.preventDefault();
+
           const chatId = e.target.getAttribute('data-chat-id');
           const text = document.getElementById('quickMessageInput')?.value.trim() || '';
-          const chat = state.messages.find(c => c.id === chatId);
+          const chat = (state.messages || []).find(c => c.id === chatId);
           const att = state.pendingAttachment;
-          if (chat && (text || att)) {
-            const sender = state.currentUser ? state.currentUser.name : 'You';
-            const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            if (att) {
-              chat.thread.push({
-                from: sender,
-                msgType: 'file',
-                fileName: att.name,
-                fileSize: att.size,
-                fileIsImage: att.isImage,
-                fileDataUrl: att.dataUrl,
-                text,
-                time: nowTime
-              });
-              state.pendingAttachment = null;
-            } else {
-              chat.thread.push({
-                from: sender,
-                msgType: 'text',
-                text,
-                time: nowTime
-              });
+
+          if (!chat || (!text && !att)) return;
+
+          // Attachments are connected in the next patch. Do not save them
+          // as browser-only messages or pretend they were sent.
+          if (att) {
+            showToast('Please wait for the secure attachment update before sending this file.');
+            return;
+          }
+
+          const sendButton = e.target.querySelector('button[type="submit"]');
+          try {
+            if (sendButton) {
+              sendButton.disabled = true;
+              sendButton.textContent = 'Sending...';
             }
-            saveState();
+
+            await sendVEISDirectTextMessage(chat, text);
             renderApp();
+
             const scrollEl = document.getElementById('chatMessagesScroll');
             if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
-            showToast(att ? 'Attachment sent!' : 'Message sent!');
+
+            showToast('Message sent.');
+          } catch (error) {
+            console.error('VEIS direct message send error:', error);
+            showToast(error.message || 'Message could not be sent. Please try again.');
+            if (sendButton) {
+              sendButton.disabled = false;
+              sendButton.textContent = 'Send';
+            }
           }
+
           return;
         }
 
