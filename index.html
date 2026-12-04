@@ -509,7 +509,8 @@
         // Set VEIS_LIVEKIT_SERVER_URL in deployment configuration. The token endpoint
         // is the Supabase Edge Function; its API secret stays server-side.
         serverUrl: window.VEIS_LIVEKIT_SERVER_URL || '',
-        tokenEndpoint: `${SUPABASE_URL}/functions/v1/livekit-token`
+        tokenEndpoint: `${SUPABASE_URL}/functions/v1/livekit-token`,
+        studioTokenEndpoint: `${SUPABASE_URL}/functions/v1/live-studio-token`
       };
       let veisLiveKitRoom = null;
       let veisLiveKitRoomKey = '';
@@ -521,7 +522,9 @@
       const VEIS_LIVE_HEARTBEAT_MAX_AGE_MS = 45000;
 
       function isFreshVEISLiveSession(stream) {
-        if (!stream || stream.isDemo || stream.status !== 'LIVE' || !stream.heartbeatAt) return false;
+        if (!stream || stream.isDemo || stream.status !== 'live') return false;
+        // Older records may not have a heartbeat yet; only show fresh sessions.
+        if (!stream.heartbeatAt) return false;
         const heartbeatTime = new Date(stream.heartbeatAt).getTime();
         return Number.isFinite(heartbeatTime) && (Date.now() - heartbeatTime) <= VEIS_LIVE_HEARTBEAT_MAX_AGE_MS && heartbeatTime <= Date.now() + 10000;
       }
@@ -530,9 +533,9 @@
         stopVEISLiveHeartbeat();
         const sendHeartbeat = async () => {
           if (!supabaseClient || !state.currentUser || !streamId) return;
-          const { error } = await supabaseClient.from('live_sessions')
+          const { error } = await supabaseClient.from('live_studio_sessions')
             .update({ heartbeat_at: new Date().toISOString() })
-            .eq('id', streamId).eq('host_id', state.currentUser.id).eq('status', 'LIVE');
+            .eq('id', streamId).eq('host_id', state.currentUser.id).eq('status', 'live');
           if (error) console.error('VEIS Live heartbeat failed:', error);
         };
         sendHeartbeat();
@@ -545,26 +548,39 @@
       }
 
       function mapLiveSessionRow(row) {
+        const speakers = Array.isArray(row.speakers) ? row.speakers : [];
+        const guests = speakers.map(person => ({
+          id: person.id || person.user_id || '',
+          name: person.name || person.full_name || 'VEIS Speaker',
+          initials: person.initials || getInitials(person.name || person.full_name || 'VEIS Speaker'),
+          role: person.role || 'Speaker', coinsEarned: 0, muted: false
+        }));
+        if (row.host_id && !guests.some(person => person.id === row.host_id)) {
+          guests.unshift({ id: row.host_id, name: row.host_name || 'VEIS Member', initials: row.host_initials || 'V', role: 'Host', coinsEarned: 0, muted: false });
+        }
         return {
-          id: row.id, mode: row.mode || 'Live', isDemo: false, heading: row.heading || 'VEIS Live Session',
-          hostId: row.host_id, hostName: row.host_name || 'VEIS Member', hostInitials: row.host_initials || 'V',
-          hostSubscription: row.host_subscription || 'free', status: row.status || 'LIVE',
-          viewers: 0, likesCount: Number(row.likes_count || 0),
-          maxGuests: Number(row.max_guests || 1), livekitRoom: row.livekit_room,
-          invitedUsers: row.invited_users || [], guests: row.guests || [],
-          pendingStageRequests: row.pending_stage_requests || [], giftsLog: row.gifts_log || [],
-          chat: row.chat || [], createdAt: row.created_at
+          id: row.id, mode: row.mode === 'group' ? 'Net Live' : 'Live', isDemo: false,
+          heading: row.title || 'VEIS Live Session', description: row.description || '',
+          hostId: row.host_id, hostName: row.host_name || 'VEIS Member',
+          hostInitials: row.host_initials || 'V', hostSubscription: row.host_subscription || 'free',
+          status: row.status || 'ended', heartbeatAt: row.heartbeat_at || row.started_at || row.created_at,
+          viewers: 0, likesCount: 0, maxGuests: Number(row.max_speakers || 1),
+          livekitRoom: `veis-studio-${row.id}`, invitedUsers: [], guests,
+          pendingStageRequests: [], giftsLog: [], chat: [], createdAt: row.created_at,
+          studioMode: row.mode
         };
       }
 
       async function refreshVEISLiveSessions() {
         if (!supabaseClient) return;
-        const { data, error } = await supabaseClient.from('live_sessions').select('*').eq('status', 'LIVE').not('heartbeat_at', 'is', null).order('heartbeat_at', { ascending: false });
-        if (error) { console.error('VEIS live session sync failed:', error); state.liveStreams = []; saveState(); if (state.currentRoute === 'live') renderApp(); return; }
-        const remote = (data || []).map(mapLiveSessionRow).filter(isFreshVEISLiveSession);
-        // The database is the source of truth for cross-device broadcasts.
-        // Do not retain browser-only Live records: they cannot be joined by other members.
-        state.liveStreams = remote;
+        const { data, error } = await supabaseClient.from('live_studio_sessions')
+          .select('*').eq('status', 'live').order('started_at', { ascending: false });
+        if (error) {
+          console.error('VEIS Live session sync failed:', error);
+          if (state.currentRoute === 'live') showToast('Could not refresh Live Channel. Please try again.');
+          return;
+        }
+        state.liveStreams = (data || []).map(mapLiveSessionRow).filter(isFreshVEISLiveSession);
         saveState();
         if (state.currentRoute === 'live') renderApp();
         if (state.activeBroadcast?.type === 'live') renderFullScreenBroadcastOverlay();
@@ -574,21 +590,23 @@
         if (!supabaseClient || veisLiveSessionSyncStarted) return;
         veisLiveSessionSyncStarted = true;
         refreshVEISLiveSessions();
-        veisLiveSessionsChannel = supabaseClient.channel('veis-live-sessions')
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'live_sessions' }, payload => {
+        veisLiveSessionsChannel = supabaseClient.channel('veis-live-studio-sessions')
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'live_studio_sessions' }, payload => {
             const row = payload.new || payload.old;
             if (!row?.id) return;
-            if (payload.eventType === 'DELETE' || !isFreshVEISLiveSession(mapLiveSessionRow(row))) {
+            if (payload.eventType === 'DELETE' || row.status !== 'live') {
               state.liveStreams = (state.liveStreams || []).filter(x => x.id !== row.id);
-              if (state.activeBroadcast?.id === row.id) {
+              if (state.activeBroadcast?.id === row.id && row.status !== 'live') {
                 if (veisLiveKitRoom) disconnectVEISLiveKit();
                 state.activeBroadcast = null;
                 renderFullScreenBroadcastOverlay();
               }
             } else {
               const stream = mapLiveSessionRow(row);
-              const idx = (state.liveStreams || []).findIndex(x => x.id === stream.id);
-              if (idx >= 0) state.liveStreams[idx] = stream; else state.liveStreams.unshift(stream);
+              if (isFreshVEISLiveSession(stream)) {
+                const idx = (state.liveStreams || []).findIndex(x => x.id === stream.id);
+                if (idx >= 0) state.liveStreams[idx] = stream; else state.liveStreams.unshift(stream);
+              }
             }
             saveState();
             if (state.currentRoute === 'live') renderApp();
@@ -598,26 +616,37 @@
 
       async function publishVEISLiveSession(stream) {
         if (!supabaseClient) throw new Error('VEIS account service is unavailable. Please refresh and sign in again.');
-        const { data: sessionData } = await supabaseClient.auth.getSession();
-        if (!sessionData?.session?.access_token || sessionData.session.user.id !== stream.hostId) {
+        const { data: authData } = await supabaseClient.auth.getSession();
+        if (!authData?.session?.access_token || authData.session.user.id !== stream.hostId) {
           throw new Error('Please sign in with your VEIS account before starting a real broadcast.');
         }
-        stream.livekitRoom = `veis-live-${String(stream.id).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-        const payload = {
-          id: stream.id, host_id: stream.hostId, host_name: stream.hostName,
-          host_initials: stream.hostInitials, host_subscription: stream.hostSubscription,
-          mode: stream.mode, heading: stream.heading, status: 'LIVE', livekit_room: stream.livekitRoom,
-          max_guests: stream.maxGuests, invited_users: stream.invitedUsers || [], guests: stream.guests || [],
-          pending_stage_requests: [], gifts_log: [], chat: stream.chat || [], heartbeat_at: new Date().toISOString()
-        };
-        const { error } = await supabaseClient.from('live_sessions').upsert(payload, { onConflict: 'id' });
-        if (error) throw new Error(`Could not publish the Live session: ${error.message}`);
+        const rpcMode = stream.mode === 'Net Live' ? 'group' : 'solo';
+        const { data, error } = await supabaseClient.rpc('create_live_studio_session', {
+          p_title: stream.heading,
+          p_description: stream.description || '',
+          p_mode: rpcMode,
+          p_max_speakers: Number(stream.maxGuests || 1),
+          p_scheduled_at: null
+        });
+        if (error) throw new Error(`Could not create the Live Studio session: ${error.message}`);
+        const session = Array.isArray(data) ? data[0] : data;
+        if (!session?.id) throw new Error('Live Studio did not return a session ID. Please try again.');
+        Object.assign(stream, mapLiveSessionRow({ ...session, host_id: session.host_id || stream.hostId,
+          host_name: session.host_name || stream.hostName, host_initials: session.host_initials || stream.hostInitials,
+          host_subscription: session.host_subscription || stream.hostSubscription,
+          title: session.title || stream.heading, description: session.description || stream.description,
+          mode: session.mode || rpcMode, status: session.status || 'live', heartbeat_at: session.heartbeat_at || new Date().toISOString(),
+          max_speakers: session.max_speakers || stream.maxGuests, speakers: session.speakers || [] }));
+        stream.id = session.id;
+        stream.hostId = stream.hostId || state.currentUser.id;
+        stream.livekitRoom = `veis-studio-${session.id}`;
+        return session;
       }
 
       async function endVEISLiveSession(streamId) {
         stopVEISLiveHeartbeat();
         if (!supabaseClient || !streamId) return;
-        const { error } = await supabaseClient.from('live_sessions').update({ status: 'ENDED', ended_at: new Date().toISOString() }).eq('id', streamId).eq('host_id', state.currentUser?.id);
+        const { error } = await supabaseClient.rpc('end_live_studio_session', { p_session_id: streamId });
         if (error) console.error('Could not close VEIS Live session:', error);
       }
 
@@ -695,7 +724,8 @@
         const active = state.activeBroadcast;
         if (!active || veisLiveKitRoom) return;
         const cfg = window.VEIS_LIVEKIT_CONFIG || {};
-        if (!cfg.tokenEndpoint) {
+        const tokenEndpoint = active.type === 'live' ? cfg.studioTokenEndpoint : cfg.tokenEndpoint;
+        if (!tokenEndpoint) {
           showToast('Live video token service is not configured.');
           return;
         }
@@ -711,7 +741,7 @@
           ? (state.webinars || []).find(x => x.id === active.id)
           : (state.liveStreams || []).find(x => x.id === active.id);
         if (!source) return;
-        const roomName = String(source.livekitRoom || `veis-${active.type}-${active.id}`).replace(/[^a-zA-Z0-9_-]/g, '-');
+        const roomName = active.type === 'live' ? `veis-studio-${source.id}` : String(source.livekitRoom || `veis-${active.type}-${active.id}`).replace(/[^a-zA-Z0-9_-]/g, '-');
         const isHost = source.hostId === state.currentUser.id;
         const isApprovedSpeaker = active.type === 'webinar' ? isHost : isHost || (source.guests || []).some(g => g.id === state.currentUser.id);
         const role = active.type === 'webinar' ? (isHost ? 'presenter' : 'attendee') : (isApprovedSpeaker ? 'speaker' : 'audience');
@@ -720,10 +750,10 @@
           const jwt = sessionData?.session?.access_token;
           if (!jwt) throw new Error('Your VEIS login session has expired. Sign in again.');
           showToast(isHost ? 'Starting your camera and microphone…' : 'Connecting to the live broadcast…');
-          const tokenResponse = await fetch(cfg.tokenEndpoint, {
+          const tokenResponse = await fetch(tokenEndpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${jwt}` },
-            body: JSON.stringify({ sessionId: source.id, roomName, broadcastType: active.type })
+            body: JSON.stringify(active.type === 'live' ? { sessionId: source.id } : { sessionId: source.id, roomName, broadcastType: active.type })
           });
           const tokenData = await tokenResponse.json().catch(() => ({}));
           if (!tokenResponse.ok) throw new Error(tokenData.error || `Live authorization failed (${tokenResponse.status}).`);
@@ -773,7 +803,7 @@
           for (const participant of room.remoteParticipants.values()) {
             for (const publication of participant.trackPublications.values()) if (publication.track) attachTrack(publication.track, participant, false);
           }
-          if (isApprovedSpeaker) {
+          if (active.type !== 'live' ? isApprovedSpeaker : (tokenData.role === 'host' || tokenData.role === 'speaker')) {
             await room.localParticipant.setCameraEnabled(true);
             await room.localParticipant.setMicrophoneEnabled(true);
             for (const publication of room.localParticipant.videoTrackPublications.values()) if (publication.track) attachTrack(publication.track, room.localParticipant, true);
@@ -1172,7 +1202,7 @@
             // Remove legacy fictional demo broadcasts already saved in this browser.
             // Preserve genuine active streams and all unrelated user data.
             liveStreams: Array.isArray(parsed.liveStreams)
-              ? parsed.liveStreams.filter(stream => stream && !stream.isDemo && stream.status === 'LIVE' && stream.heartbeatAt && (Date.now() - new Date(stream.heartbeatAt).getTime()) <= 45000)
+              ? parsed.liveStreams.filter(stream => stream && !stream.isDemo && stream.status === 'live' && stream.heartbeatAt && (Date.now() - new Date(stream.heartbeatAt).getTime()) <= 45000)
               : base.liveStreams,
             activeBroadcast: null,
             settings: { ...base.settings, ...(parsed.settings || {}) },
@@ -1417,168 +1447,130 @@
       }
 
       function getVEISViewSessionId() {
-  try {
-    let id = sessionStorage.getItem('veis_view_session_id');
-    if (!id) {
-      id = (window.crypto && crypto.randomUUID)
-        ? crypto.randomUUID()
-        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-            const r = Math.random() * 16 | 0;
-            return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-          });
-      sessionStorage.setItem('veis_view_session_id', id);
-    }
-    return id;
-  } catch (error) {
-    if (!window.__veisViewSessionId) {
-      window.__veisViewSessionId =
-        'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-          const r = Math.random() * 16 | 0;
-          return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-        });
-    }
-    return window.__veisViewSessionId;
-  }
-}
-
-function getVEISPostViewSessionKey(postId) {
-  const viewerId = state.currentUser?.id;
-  return viewerId
-    ? `veis_post_view_${viewerId}_${postId}`
-    : null;
-}
-
-async function recordQualifiedPostView(post) {
-  if (!post || !post.id || !state.currentUser || !supabaseClient) return false;
-  if (String(post.authorId) === String(state.currentUser.id)) return false;
-
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(post.id))) {
-    return false;
-  }
-
-  const sessionKey = getVEISPostViewSessionKey(post.id);
-
-  try {
-    if (sessionKey && sessionStorage.getItem(sessionKey) === '1') {
-      return true;
-    }
-  } catch (error) {}
-
-  window.__veisPostViewPending = window.__veisPostViewPending || new Set();
-
-  const pendingKey = `${state.currentUser.id}_${post.id}`;
-  if (window.__veisPostViewPending.has(pendingKey)) return false;
-
-  window.__veisPostViewPending.add(pendingKey);
-
-  try {
-    const { error: insertError } = await supabaseClient
-      .from('post_views')
-      .insert({
-        post_id: post.id,
-        viewer_id: state.currentUser.id,
-        session_id: getVEISViewSessionId()
-      });
-
-    // A duplicate means this member has already been counted for this post.
-    if (insertError && insertError.code !== '23505') {
-      console.warn('Could not save VEIS post view:', insertError);
-      return false;
-    }
-
-    try {
-      if (sessionKey) sessionStorage.setItem(sessionKey, '1');
-    } catch (error) {}
-
-    // Supabase owns the count. Always read the actual database value.
-    const { data: countRow, error: countError } = await supabaseClient
-      .from('posts')
-      .select('views_count')
-      .eq('id', post.id)
-      .maybeSingle();
-
-    if (countError) {
-      console.warn('Could not refresh VEIS post view count:', countError);
-      return true;
-    }
-
-    if (countRow) {
-      post.views = Number(countRow.views_count || 0);
-
-      document.querySelectorAll(
-        `[data-post-view-count="${CSS.escape(String(post.id))}"]`
-      ).forEach(el => {
-        el.textContent = Number(post.views).toLocaleString();
-      });
-    }
-
-    // Both a new view and an already-counted duplicate are complete.
-    return true;
-
-  } catch (error) {
-    console.warn('VEIS post view tracking failed:', error);
-    return false;
-  } finally {
-    window.__veisPostViewPending.delete(pendingKey);
-  }
-}
-
-function observeVisiblePostCards() {
-  if (!state.currentUser) return;
-
-  const cards = document.querySelectorAll('[data-post-card-id]');
-  if (!cards.length || !('IntersectionObserver' in window)) return;
-
-  const observer = new IntersectionObserver(entries => {
-    entries.forEach(async entry => {
-      if (!entry.isIntersecting || entry.intersectionRatio < 0.5) return;
-
-      const postId = entry.target.getAttribute('data-post-card-id');
-      const post = (state.posts || []).find(
-        item => String(item.id) === String(postId)
-      );
-
-      if (!post) {
-        observer.unobserve(entry.target);
-        return;
-      }
-
-      const sessionKey = getVEISPostViewSessionKey(postId);
-
-      try {
-        if (sessionKey && sessionStorage.getItem(sessionKey) === '1') {
-          observer.unobserve(entry.target);
-          return;
+        try {
+          let id = sessionStorage.getItem('veis_view_session_id');
+          if (!id) {
+            id = (window.crypto && crypto.randomUUID)
+              ? crypto.randomUUID()
+              : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+                  const r = Math.random() * 16 | 0;
+                  return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+                });
+            sessionStorage.setItem('veis_view_session_id', id);
+          }
+          return id;
+        } catch (error) {
+          if (!window.__veisViewSessionId) {
+            window.__veisViewSessionId =
+              'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+                const r = Math.random() * 16 | 0;
+                return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+              });
+          }
+          return window.__veisViewSessionId;
         }
-      } catch (error) {}
-
-      const saved = await recordQualifiedPostView(post);
-
-      if (saved) {
-        observer.unobserve(entry.target);
       }
-    });
-  }, { threshold: 0.5 });
 
-  cards.forEach(card => {
-    const postId = card.getAttribute('data-post-card-id');
-    const sessionKey = getVEISPostViewSessionKey(postId);
+      async function recordQualifiedPostView(post) {
+        if (!post || !post.id || !state.currentUser || !supabaseClient) return false;
+        if (String(post.authorId) === String(state.currentUser.id)) return false;
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(post.id))) return false;
 
-    let alreadyViewed = false;
+        const sessionKey = `veis_post_view_${post.id}`;
+        try {
+          if (sessionStorage.getItem(sessionKey) === '1') return false;
+        } catch (error) {}
 
-    try {
-      alreadyViewed = sessionKey
-        ? sessionStorage.getItem(sessionKey) === '1'
-        : false;
-    } catch (error) {}
+        window.__veisPostViewPending = window.__veisPostViewPending || new Set();
+        if (window.__veisPostViewPending.has(post.id)) return false;
+        window.__veisPostViewPending.add(post.id);
 
-    if (!alreadyViewed) {
-      observer.observe(card);
-    }
-  });
-}
+        try {
+          const { error: insertError } = await supabaseClient
+            .from('post_views')
+            .insert({
+              post_id: post.id,
+              viewer_id: state.currentUser.id,
+              session_id: getVEISViewSessionId()
+            });
 
-function getFullVCoinsTermsHtml() {
+          // A duplicate means this member/session has already been counted.
+          if (insertError && insertError.code !== '23505') {
+            console.warn('Could not save VEIS post view:', insertError);
+            return false;
+          }
+
+          try { sessionStorage.setItem(sessionKey, '1'); } catch (error) {}
+
+          // The database trigger owns the count. Read it back; never add a
+          // speculative client-side increment that could drift from Supabase.
+          const { data: countRow, error: countError } = await supabaseClient
+            .from('posts')
+            .select('views_count')
+            .eq('id', post.id)
+            .maybeSingle();
+
+          if (countError) {
+            console.warn('Could not refresh VEIS post view count:', countError);
+            return !insertError;
+          }
+
+          if (countRow) {
+            post.views = Number(countRow.views_count || 0);
+            document.querySelectorAll(
+              `[data-post-view-count="${CSS.escape(String(post.id))}"]`
+            ).forEach(el => {
+              el.textContent = Number(post.views).toLocaleString();
+            });
+          }
+          return !insertError;
+        } catch (error) {
+          console.warn('VEIS post view tracking failed:', error);
+          return false;
+        } finally {
+          window.__veisPostViewPending.delete(post.id);
+        }
+      }
+
+      function observeVisiblePostCards() {
+        const cards = document.querySelectorAll('[data-post-card-id]');
+        if (!cards.length || !('IntersectionObserver' in window)) return;
+
+        const observer = new IntersectionObserver(entries => {
+          entries.forEach(async entry => {
+            if (!entry.isIntersecting || entry.intersectionRatio < 0.5) return;
+
+            const postId = entry.target.getAttribute('data-post-card-id');
+            const post = (state.posts || []).find(item => String(item.id) === String(postId));
+            if (!post) {
+              observer.unobserve(entry.target);
+              return;
+            }
+
+            const sessionKey = `veis_post_view_${postId}`;
+            try {
+              if (sessionStorage.getItem(sessionKey) === '1') {
+                observer.unobserve(entry.target);
+                return;
+              }
+            } catch (error) {}
+
+            const saved = await recordQualifiedPostView(post);
+            if (saved) observer.unobserve(entry.target);
+          });
+        }, { threshold: 0.5 });
+
+        cards.forEach(card => {
+          const postId = card.getAttribute('data-post-card-id');
+          let alreadyViewed = false;
+          try {
+            alreadyViewed = sessionStorage.getItem(`veis_post_view_${postId}`) === '1';
+          } catch (error) {}
+          if (!alreadyViewed) observer.observe(card);
+        });
+      }
+
+      function getFullVCoinsTermsHtml() {
         const rate = Number(state.vCoinConfig?.exchangeRateCoinsPerZar || 100);
         const threshold = Number(state.vCoinConfig?.viewsThreshold || 1000);
         const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 50);
@@ -7365,8 +7357,12 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           saveState();
           renderApp();
           showToast('Item deleted by Admin.');
-        } else if (action === 'open-go-live-hub' || action === 'open-go-live' || action === 'open-live-format') {
-          showToast('VEIS Live is currently being rebuilt and is temporarily unavailable.');
+        } else if (action === 'open-go-live-hub') {
+          showGoLiveHubModal();
+        } else if (action === 'open-live-format') {
+          showLiveFormatModal();
+        } else if (action === 'open-go-live') {
+          showGoLiveModal(actionTarget.getAttribute('data-mode') || 'Net Live');
         } else if (action === 'set-live-category') {
           state.liveCategory = actionTarget.getAttribute('data-category') || 'All';
           saveState();
@@ -7387,8 +7383,8 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           if (closingBroadcast?.type === 'live') {
             const closingStream = (state.liveStreams || []).find(x => x.id === closingBroadcast.id);
             if (closingStream?.hostId === state.currentUser?.id) {
-              endVEISLiveSession(closingStream.id);
-              closingStream.status = 'ENDED';
+              await endVEISLiveSession(closingStream.id);
+              closingStream.status = 'ended';
               state.liveStreams = state.liveStreams.filter(x => x.id !== closingStream.id);
             }
           }
@@ -9149,7 +9145,8 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             hostName: state.currentUser.name,
             hostInitials: state.currentUser.initials,
             hostSubscription: state.currentUser.subscription || 'free',
-            status: 'LIVE',
+            status: 'live',
+            description: desc,
             viewers: 0,
             likesCount: 1,
             dailyRank: 'New Live',
@@ -9174,6 +9171,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           }
           state.liveStreams.unshift(newStream);
           startVEISLiveHeartbeat(newStream.id);
+          startVEISLiveSessionSync();
           const liveAlertCount = queueConnectionAlert('live', `${state.currentUser.name} is LIVE now`, heading, `#live-${newStream.id}`);
           state.liveFilter = 'Live';
           saveState();
