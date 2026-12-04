@@ -3528,6 +3528,125 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
       }
 
+      async function loadVEISBusinessNews(force = false) {
+        if (!supabaseClient) {
+          window.__veisBusinessNewsError = 'Database connection unavailable. Please refresh.';
+          return;
+        }
+        if (window.__veisBusinessNewsLoading ||
+            (window.__veisBusinessNewsLoaded && !force)) return;
+        window.__veisBusinessNewsLoading = true;
+        window.__veisBusinessNewsError = '';
+        try {
+          const { data, error } = await supabaseClient
+            .from('veis_business_news')
+            .select('id,title,category,summary,content,image_url,source_name,source_url,created_by,published_at,created_at,updated_at')
+            .order('published_at', { ascending: false });
+          if (error) throw error;
+          state.veisBusinessNews = data || [];
+          window.__veisBusinessNewsLoaded = true;
+        } catch (error) {
+          console.error('VEIS Business News load failed:', error);
+          window.__veisBusinessNewsError = error.message || 'Could not load Business News.';
+        } finally {
+          window.__veisBusinessNewsLoading = false;
+          if (state.currentRoute === 'news') renderApp();
+        }
+      }
+
+      function showVEISBusinessNewsForm(article = null) {
+        if (!isUserAdmin()) {
+          showToast('Only VEIS Admins can publish Business News.');
+          return;
+        }
+        const editing = !!article;
+        openModal(`
+          <div>
+            <div class="flex items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 class="text-lg font-extrabold text-[#0F172A]">${editing ? 'Edit Business News' : 'Publish Business News'}</h2>
+                <p class="text-xs text-[#64748B] mt-1">Publish an official VEIS business news article.</p>
+              </div>
+              <button type="button" data-action="close-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">✕</button>
+            </div>
+            <form id="veisBusinessNewsForm" data-id="${editing ? escapeHtml(article.id) : ''}" class="space-y-3">
+              <div><label class="block text-xs font-bold text-[#334155] mb-1">Headline *</label><input id="veisNewsTitle" required maxlength="220" value="${escapeHtml(article?.title || '')}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm" placeholder="News headline" /></div>
+              <div><label class="block text-xs font-bold text-[#334155] mb-1">Category *</label><select id="veisNewsCategory" required class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm">
+                ${['Economy','Entrepreneurship','Technology','Finance','Markets','Policy','Africa','Small Business','Other'].map(c => `<option value="${c}" ${article?.category === c ? 'selected' : ''}>${c}</option>`).join('')}
+              </select></div>
+              <div><label class="block text-xs font-bold text-[#334155] mb-1">Summary *</label><textarea id="veisNewsSummary" required maxlength="600" rows="3" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm" placeholder="Short introduction shown on the news card">${escapeHtml(article?.summary || '')}</textarea></div>
+              <div><label class="block text-xs font-bold text-[#334155] mb-1">Full Article *</label><textarea id="veisNewsContent" required maxlength="20000" rows="8" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm" placeholder="Write the full news article...">${escapeHtml(article?.content || '')}</textarea></div>
+              <div><label class="block text-xs font-bold text-[#334155] mb-1">Image URL (optional)</label><input id="veisNewsImage" type="url" value="${escapeHtml(article?.image_url || '')}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm" placeholder="https://..." /></div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div><label class="block text-xs font-bold text-[#334155] mb-1">Source / Publisher (optional)</label><input id="veisNewsSourceName" maxlength="180" value="${escapeHtml(article?.source_name || '')}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm" placeholder="Source name" /></div>
+                <div><label class="block text-xs font-bold text-[#334155] mb-1">Source URL (optional)</label><input id="veisNewsSourceUrl" type="url" value="${escapeHtml(article?.source_url || '')}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm" placeholder="https://..." /></div>
+              </div>
+              <div class="flex justify-end gap-2 pt-2">
+                <button type="button" data-action="close-modal" class="px-4 py-2.5 rounded-xl border border-[#E2E8F0] text-xs font-bold">Cancel</button>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold">${editing ? 'Save Changes' : 'Publish Article'}</button>
+              </div>
+            </form>
+          </div>`);
+      }
+
+      async function saveVEISBusinessNews(form) {
+        if (!isUserAdmin() || !state.currentUser || !supabaseClient) {
+          showToast('Only VEIS Admins can publish Business News.');
+          return;
+        }
+        const id = form.getAttribute('data-id') || '';
+        const existing = id ? (state.veisBusinessNews || []).find(x => String(x.id) === id) : null;
+        if (id && !existing) { showToast('This news article could not be found. Refresh and try again.'); return; }
+        const title = document.getElementById('veisNewsTitle')?.value.trim() || '';
+        const category = document.getElementById('veisNewsCategory')?.value || 'Other';
+        const summary = document.getElementById('veisNewsSummary')?.value.trim() || '';
+        const content = document.getElementById('veisNewsContent')?.value.trim() || '';
+        const image_url = document.getElementById('veisNewsImage')?.value.trim() || null;
+        const source_name = document.getElementById('veisNewsSourceName')?.value.trim() || null;
+        const source_url = document.getElementById('veisNewsSourceUrl')?.value.trim() || null;
+        if (!title || !summary || !content) { showToast('Complete the headline, summary and article.'); return; }
+        if (image_url && !/^https?:\/\//i.test(image_url)) { showToast('Enter a valid image URL beginning with http:// or https://.'); return; }
+        if (source_url && !/^https?:\/\//i.test(source_url)) { showToast('Enter a valid source URL beginning with http:// or https://.'); return; }
+        const submit = form.querySelector('button[type="submit"]');
+        if (submit) { submit.disabled = true; submit.textContent = 'Saving…'; }
+        try {
+          const now = new Date().toISOString();
+          const payload = { title, category, summary, content, image_url, source_name, source_url, updated_at: now };
+          let result;
+          if (existing) {
+            result = await supabaseClient.from('veis_business_news').update(payload).eq('id', id).select().single();
+          } else {
+            result = await supabaseClient.from('veis_business_news').insert({
+              ...payload, created_by: state.currentUser.id, published_at: now
+            }).select().single();
+          }
+          if (result.error) throw result.error;
+          closeModal();
+          await loadVEISBusinessNews(true);
+          showToast(existing ? 'Business News article updated.' : 'Business News article published.');
+        } catch (error) {
+          console.error('VEIS Business News save failed:', error);
+          showToast(error.message || 'Could not save the article. Check the Supabase table and admin policies.');
+          if (submit) { submit.disabled = false; submit.textContent = existing ? 'Save Changes' : 'Publish Article'; }
+        }
+      }
+
+      async function deleteVEISBusinessNews(id) {
+        if (!isUserAdmin() || !supabaseClient) { showToast('Only VEIS Admins can delete Business News.'); return; }
+        const article = (state.veisBusinessNews || []).find(x => String(x.id) === String(id));
+        if (!article) return;
+        if (!confirm(`Delete "${article.title}" from Business News?`)) return;
+        try {
+          const { error } = await supabaseClient.from('veis_business_news').delete().eq('id', id);
+          if (error) throw error;
+          await loadVEISBusinessNews(true);
+          showToast('Business News article deleted.');
+        } catch (error) {
+          console.error('VEIS Business News delete failed:', error);
+          showToast(error.message || 'Could not delete the article.');
+        }
+      }
+
       function canManageBusinessLibrary() {
         return !!state.currentUser && (isUserAdmin() || (isCurrentUserApprovedMentor() && hasActiveMentorMembership()));
       }
@@ -4223,7 +4342,33 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
 
         if (route === 'news') {
-          return `<div class="space-y-5"><div><h1 class="text-2xl font-extrabold text-[#0F172A]">Business News</h1><p class="text-sm text-[#64748B]">Business updates, industry developments, and important news for entrepreneurs.</p></div><div class="bg-white rounded-2xl border border-[#E6ECF5] p-6 text-sm text-[#64748B]">Business News is ready as a Quick Access destination. News articles can be connected to the VEIS news publishing feed in a future update.</div></div>`;
+          const articles = state.veisBusinessNews || [];
+          const loading = !!window.__veisBusinessNewsLoading;
+          const loadError = window.__veisBusinessNewsError || '';
+          return `
+            <div class="space-y-5">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div><h1 class="text-2xl font-extrabold text-[#0F172A]">Business News</h1><p class="text-sm text-[#64748B]">Business updates, industry developments, and important news for entrepreneurs.</p></div>
+                ${adminMode ? `<button type="button" data-action="publish-business-news" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold"><span class="text-base">+</span> Publish Article</button>` : ''}
+              </div>
+              ${loading ? `<div class="rounded-2xl border border-[#E6ECF5] bg-white p-6 text-sm text-[#64748B]">Loading Business News…</div>` : ''}
+              ${loadError ? `<div class="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">${escapeHtml(loadError)} <button type="button" data-action="refresh-business-news" class="ml-2 font-bold underline">Try again</button></div>` : ''}
+              ${!loading && !loadError && articles.length ? `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                ${articles.map(article => `
+                  <article class="overflow-hidden rounded-2xl border border-[#E6ECF5] bg-white shadow-sm">
+                    ${article.image_url && /^https?:\/\//i.test(article.image_url) ? `<img src="${escapeHtml(article.image_url)}" alt="" loading="lazy" class="w-full max-h-64 object-cover bg-slate-100" />` : ''}
+                    <div class="p-5 space-y-3">
+                      <div class="flex flex-wrap items-center justify-between gap-2"><span class="px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[#2255D6] text-[11px] font-bold">${escapeHtml(article.category || 'Business')}</span><span class="text-[11px] text-[#64748B]">${escapeHtml(article.published_at ? new Date(article.published_at).toLocaleDateString() : '')}</span></div>
+                      <h2 class="text-lg font-extrabold text-[#0F172A]">${escapeHtml(article.title)}</h2>
+                      <p class="text-sm text-[#475569] leading-relaxed whitespace-pre-wrap">${escapeHtml(article.summary || '')}</p>
+                      <details class="pt-1"><summary class="cursor-pointer text-xs font-bold text-[#2255D6]">Read full article</summary><div class="pt-3 text-sm text-[#334155] leading-relaxed whitespace-pre-wrap">${escapeHtml(article.content || '')}
+                        ${article.source_name ? `<p class="mt-4 text-xs text-[#64748B]">Source: ${escapeHtml(article.source_name)}${article.source_url && /^https?:\/\//i.test(article.source_url) ? ` · <a class="text-[#2255D6] underline" href="${escapeHtml(article.source_url)}" target="_blank" rel="noopener noreferrer">Original article</a>` : ''}</p>` : ''}
+                      </div></details>
+                      ${adminMode ? `<div class="flex justify-end gap-3 border-t border-[#E6ECF5] pt-3"><button type="button" data-action="edit-business-news" data-id="${escapeHtml(article.id)}" class="text-xs font-bold text-[#2255D6]">Edit</button><button type="button" data-action="delete-business-news" data-id="${escapeHtml(article.id)}" class="text-xs font-bold text-rose-600">Delete</button></div>` : ''}
+                    </div>
+                  </article>`).join('')}
+              </div>` : (!loading && !loadError ? `<div class="rounded-2xl border border-dashed border-[#CBD5E1] bg-white p-8 text-center"><h2 class="font-bold text-[#0F172A]">No Business News articles yet</h2><p class="mt-1 text-sm text-[#64748B]">${adminMode ? 'Publish the first article for the VEIS community.' : 'New business updates will appear here.'}</p></div>` : '')}
+            </div>`;
         }
 
         if (route === 'wisdom') {
@@ -5002,6 +5147,9 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
         if (route === 'business-library' && !window.__veisBusinessLibraryLoaded && !window.__veisBusinessLibraryLoading) {
           window.setTimeout(() => loadBusinessLibrary(), 0);
+        }
+        if (route === 'news' && !window.__veisBusinessNewsLoaded && !window.__veisBusinessNewsLoading) {
+          window.setTimeout(() => loadVEISBusinessNews(), 0);
         }
         if (route === 'group-detail') {
           container.innerHTML = renderVEISGroupDetail();
@@ -6511,6 +6659,15 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           text.classList.toggle('veis-post-text-collapsed', expanded);
           actionTarget.setAttribute('aria-expanded', expanded ? 'false' : 'true');
           actionTarget.textContent = expanded ? 'Show More' : 'Show Less';
+        } else if (action === 'publish-business-news') {
+          showVEISBusinessNewsForm();
+        } else if (action === 'refresh-business-news') {
+          loadVEISBusinessNews(true);
+        } else if (action === 'edit-business-news') {
+          const article = (state.veisBusinessNews || []).find(x => String(x.id) === String(actionTarget.getAttribute('data-id')));
+          if (article) showVEISBusinessNewsForm(article);
+        } else if (action === 'delete-business-news') {
+          deleteVEISBusinessNews(actionTarget.getAttribute('data-id'));
         } else if (action === 'add-business-library-item') {
           showBusinessLibraryForm();
         } else if (action === 'edit-business-library-item') {
@@ -7783,6 +7940,12 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         if (e.target.id === 'businessLibraryForm') {
           e.preventDefault();
           await saveBusinessLibraryResource(e.target);
+          return;
+        }
+
+        if (e.target.id === 'veisBusinessNewsForm') {
+          e.preventDefault();
+          await saveVEISBusinessNews(e.target);
           return;
         }
 
