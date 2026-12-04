@@ -3405,6 +3405,50 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         `;
       }
 
+      function renderConnectionActions(member, compact = false) {
+        if (
+          !member ||
+          member.isBot ||
+          !state.currentUser ||
+          member.id === state.currentUser.id
+        ) return '';
+
+        const status = member.connectionStatus || 'none';
+        const base = compact
+          ? 'px-4 py-2 rounded-full text-xs sm:text-sm'
+          : 'px-4 py-2 rounded-xl text-xs';
+
+        if (status === 'connected') {
+          return `<span class="${base} font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Connected ✓</span>`;
+        }
+
+        if (status === 'outgoing') {
+          return `
+            <span class="${base} font-bold bg-slate-100 text-slate-600">Request Sent</span>
+            <button type="button" data-action="cancel-connection-request" data-id="${escapeHtml(member.id)}" class="${base} font-bold border border-slate-300 text-slate-700 hover:bg-slate-100">
+              Cancel
+            </button>
+          `;
+        }
+
+        if (status === 'incoming') {
+          return `
+            <button type="button" data-action="accept-connection-request" data-id="${escapeHtml(member.id)}" class="${base} font-bold bg-[#2255D6] text-white hover:bg-[#1B46B8]">
+              Accept
+            </button>
+            <button type="button" data-action="decline-connection-request" data-id="${escapeHtml(member.id)}" class="${base} font-bold border border-slate-300 text-slate-700 hover:bg-slate-100">
+              Decline
+            </button>
+          `;
+        }
+
+        return `
+          <button type="button" data-action="send-connection-request" data-id="${escapeHtml(member.id)}" class="${base} font-bold bg-[#2255D6] text-white hover:bg-[#1B46B8]">
+            + Connect
+          </button>
+        `;
+      }
+
       function renderConnectView() {
         const realMembers = state.realUsers || [];
         const botMembers = state.bots || [];
