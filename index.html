@@ -1415,73 +1415,127 @@
         });
       }
 
-      function recordQualifiedPostView(post) {
-        if (!post || !post.id) return false;
-        if (!Array.isArray(state.viewedPostIdsInSession)) state.viewedPostIdsInSession = [];
-        if (state.viewedPostIdsInSession.includes(post.id)) return false;
-        state.viewedPostIdsInSession.push(post.id);
+      function getVEISViewSessionId() {
+        try {
+          let id = sessionStorage.getItem('veis_view_session_id');
+          if (!id) {
+            id = (window.crypto && crypto.randomUUID)
+              ? crypto.randomUUID()
+              : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+                  const r = Math.random() * 16 | 0;
+                  return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+                });
+            sessionStorage.setItem('veis_view_session_id', id);
+          }
+          return id;
+        } catch (error) {
+          if (!window.__veisViewSessionId) {
+            window.__veisViewSessionId =
+              'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+                const r = Math.random() * 16 | 0;
+                return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+              });
+          }
+          return window.__veisViewSessionId;
+        }
+      }
 
-        const prevViews = Number(post.views || 0);
-        const nextViews = prevViews + 1;
-        post.views = nextViews;
+      async function recordQualifiedPostView(post) {
+        if (!post || !post.id || !state.currentUser || !supabaseClient) return false;
+        if (String(post.authorId) === String(state.currentUser.id)) return false;
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(post.id))) return false;
 
-        const threshold = Math.max(1, Number(state.vCoinConfig?.viewsThreshold || 1000));
-        const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 50);
-        const prevMilestones = Math.floor(prevViews / threshold);
-        const nextMilestones = Math.floor(nextViews / threshold);
+        const sessionKey = `veis_post_view_${post.id}`;
+        try {
+          if (sessionStorage.getItem(sessionKey) === '1') return false;
+        } catch (error) {}
 
-        if (nextMilestones > prevMilestones && state.currentUser && post.authorId === state.currentUser.id) {
-          const earnedDelta = (nextMilestones - prevMilestones) * reward;
-          state.vCoinEarned = Number((Number(state.vCoinEarned || 0) + earnedDelta).toFixed(2));
-          syncTotalVCoinBalance();
-          recordLedgerEntry({
-            type: 'view-reward',
-            category: 'Content Views',
-            label: 'Post engagement reward',
-            amount: earnedDelta,
-            direction: 'in',
-            withdrawable: true,
-            status: 'Earned'
-          });
-          if (!Array.isArray(state.notifications)) state.notifications = [];
-          const rewardNotificationId = `notif-post-reward-${post.id}-${nextMilestones}`;
-          if (!state.notifications.some(n => n.id === rewardNotificationId)) {
-            state.notifications.unshift({
-              id: rewardNotificationId,
-              type: 'vcoin',
-              title: 'Your post earned V-Coins!',
-              text: `${earnedDelta.toLocaleString()} V-Coins have been added to your E-Wallet from your post engagement.`,
-              time: 'Just now',
-              unread: true
+        window.__veisPostViewPending = window.__veisPostViewPending || new Set();
+        if (window.__veisPostViewPending.has(post.id)) return false;
+        window.__veisPostViewPending.add(post.id);
+
+        try {
+          const { error: insertError } = await supabaseClient
+            .from('post_views')
+            .insert({
+              post_id: post.id,
+              viewer_id: state.currentUser.id,
+              session_id: getVEISViewSessionId()
+            });
+
+          // A duplicate means this member/session has already been counted.
+          if (insertError && insertError.code !== '23505') {
+            console.warn('Could not save VEIS post view:', insertError);
+            return false;
+          }
+
+          try { sessionStorage.setItem(sessionKey, '1'); } catch (error) {}
+
+          // The database trigger owns the count. Read it back; never add a
+          // speculative client-side increment that could drift from Supabase.
+          const { data: countRow, error: countError } = await supabaseClient
+            .from('posts')
+            .select('views_count')
+            .eq('id', post.id)
+            .maybeSingle();
+
+          if (countError) {
+            console.warn('Could not refresh VEIS post view count:', countError);
+            return !insertError;
+          }
+
+          if (countRow) {
+            post.views = Number(countRow.views_count || 0);
+            document.querySelectorAll(
+              `[data-post-view-count="${CSS.escape(String(post.id))}"]`
+            ).forEach(el => {
+              el.textContent = Number(post.views).toLocaleString();
             });
           }
+          return !insertError;
+        } catch (error) {
+          console.warn('VEIS post view tracking failed:', error);
+          return false;
+        } finally {
+          window.__veisPostViewPending.delete(post.id);
         }
-        return true;
       }
 
       function observeVisiblePostCards() {
         const cards = document.querySelectorAll('[data-post-card-id]');
-        if (!cards.length) return;
-        if (!('IntersectionObserver' in window)) return;
+        if (!cards.length || !('IntersectionObserver' in window)) return;
+
         const observer = new IntersectionObserver(entries => {
-          let changed = false;
-          entries.forEach(entry => {
+          entries.forEach(async entry => {
             if (!entry.isIntersecting || entry.intersectionRatio < 0.5) return;
+
             const postId = entry.target.getAttribute('data-post-card-id');
-            const post = (state.posts || []).find(item => item.id === postId);
-            if (post && recordQualifiedPostView(post)) {
-              changed = true;
-              document.querySelectorAll(`[data-post-view-count="${CSS.escape(postId)}"]`).forEach(el => {
-                el.textContent = Number(post.views || 0).toLocaleString();
-              });
+            const post = (state.posts || []).find(item => String(item.id) === String(postId));
+            if (!post) {
+              observer.unobserve(entry.target);
+              return;
             }
-            observer.unobserve(entry.target);
+
+            const sessionKey = `veis_post_view_${postId}`;
+            try {
+              if (sessionStorage.getItem(sessionKey) === '1') {
+                observer.unobserve(entry.target);
+                return;
+              }
+            } catch (error) {}
+
+            const saved = await recordQualifiedPostView(post);
+            if (saved) observer.unobserve(entry.target);
           });
-          if (changed) saveState();
         }, { threshold: 0.5 });
+
         cards.forEach(card => {
           const postId = card.getAttribute('data-post-card-id');
-          if (!(state.viewedPostIdsInSession || []).includes(postId)) observer.observe(card);
+          let alreadyViewed = false;
+          try {
+            alreadyViewed = sessionStorage.getItem(`veis_post_view_${postId}`) === '1';
+          } catch (error) {}
+          if (!alreadyViewed) observer.observe(card);
         });
       }
 
@@ -1885,7 +1939,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       mediaUrl: p.media_url || '',
       content: p.content || '',
       likes: p.likes || 0,
-      views: Math.max(Number(p.views_count || p.views || 0), Number(existing?.views || 0)),
+      views: Number(p.views_count ?? p.views ?? 0),
       likedByMe: existing?.likedByMe || false,
       comments: existing?.comments || []
     };
@@ -6392,7 +6446,6 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       function showPostCommentsModal(postId) {
         const post = state.posts.find(p => p.id === postId);
         if (!post) return;
-        recordQualifiedPostView(post);
         saveState();
         openModal(`
           <div class="space-y-4">
@@ -6420,7 +6473,6 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       function showPostViewsModal(postId) {
         const post = state.posts.find(p => p.id === postId);
         if (!post) return;
-        recordQualifiedPostView(post);
         saveState();
 
         const v = Number(post.views || 0);
@@ -7249,7 +7301,6 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         } else if (action === 'toggle-save') {
           const id = actionTarget.getAttribute('data-id');
           const post = state.posts.find(p => p.id === id);
-          if (post) recordQualifiedPostView(post);
           if (state.savedIds.includes(id)) {
             state.savedIds = state.savedIds.filter(x => x !== id);
             showToast('Removed from Saved.');
@@ -7262,7 +7313,6 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         } else if (action === 'toggle-expand-post') {
           const id = actionTarget.getAttribute('data-id');
           const post = state.posts.find(p => p.id === id);
-          if (post) recordQualifiedPostView(post);
           state.expandedPosts[id] = !state.expandedPosts[id];
           saveState();
           renderApp();
