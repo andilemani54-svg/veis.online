@@ -5591,11 +5591,50 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           if (membersResult.error) throw membersResult.error;
           if (postsResult.error) throw postsResult.error;
 
+          const basePosts = Array.isArray(postsResult.data) ? postsResult.data : [];
+          const postIds = basePosts.map(post => post.id).filter(Boolean);
+          let likes = [];
+
+          if (postIds.length) {
+            const { data, error } = await supabaseClient
+              .from('veis_group_post_likes')
+              .select('post_id,user_id,reaction')
+              .in('post_id', postIds);
+            if (error) throw error;
+            likes = Array.isArray(data) ? data : [];
+          }
+
+          const commentsByPost = {};
+          await Promise.all(basePosts.map(async post => {
+            const { data, error } = await supabaseClient.rpc(
+              'veis_get_group_post_comments',
+              { p_post_id: post.id }
+            );
+            if (error) throw error;
+            commentsByPost[post.id] = Array.isArray(data) ? data : [];
+          }));
+
+          const currentUserId = String(state.currentUser?.id || '');
+          const postsWithEngagement = basePosts.map(post => {
+            const postLikes = likes.filter(
+              item => String(item.post_id) === String(post.id)
+            );
+            return {
+              ...post,
+              likes: postLikes,
+              like_count: postLikes.length,
+              my_reaction: postLikes.find(
+                item => String(item.user_id) === currentUserId
+              )?.reaction || '',
+              comments: commentsByPost[post.id] || []
+            };
+          });
+
           window.__veisGroupDetail = {
             loading: false,
             group,
             members: Array.isArray(membersResult.data) ? membersResult.data : [],
-            posts: Array.isArray(postsResult.data) ? postsResult.data : []
+            posts: postsWithEngagement
           };
         } catch (error) {
           console.error('VEIS group detail loading failed:', error);
