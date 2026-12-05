@@ -495,7 +495,7 @@
       let supabaseClient = null;
       try {
         if (window.supabase && typeof window.supabase.createClient === 'function') {
-          supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+          supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
         }
       } catch (e) {
         supabaseClient = null;
@@ -1491,6 +1491,8 @@
         window.__veisPostViewPending.add(post.id);
 
         try {
+          const { data: authData, error: authError } = await supabaseClient.auth.getSession();
+          if (authError || !authData?.session?.user?.id || authData.session.user.id !== state.currentUser.id) return false;
           const { error: insertError } = await supabaseClient
             .from('post_views')
             .upsert({
@@ -1865,17 +1867,15 @@
         if (window.__veisOnlineHeartbeatTimer) return;
 
         const updatePresence = async () => {
-          if (document.visibilityState === 'hidden') return;
-
-          const { error } = await supabaseClient
-            .from('profiles')
-            .update({ last_seen_at: new Date().toISOString() })
-            .eq('id', state.currentUser.id);
-
-          if (!error) {
-            state.currentUser.isOnline = true;
-            await refreshVEISOnlineMembers();
-          }
+          if (document.visibilityState === 'hidden' || !state.currentUser?.id) return;
+          try {
+            const { data: authData, error: authError } = await supabaseClient.auth.getSession();
+            const sessionUser = authData?.session?.user;
+            if (authError || !sessionUser?.id || sessionUser.id !== state.currentUser.id) return;
+            const { error } = await supabaseClient.from('profiles').update({ last_seen_at: new Date().toISOString() }).eq('id', sessionUser.id);
+            if (!error && state.currentUser?.id === sessionUser.id) { state.currentUser.isOnline = true; await refreshVEISOnlineMembers(); }
+            else if (error) console.warn('VEIS presence update failed:', error.message);
+          } catch (error) { console.warn('VEIS presence check failed:', error.message || error); }
         };
 
         updatePresence();
@@ -2499,6 +2499,19 @@
         try {
           const { data: sessionData } = await supabaseClient.auth.getSession();
           const authUser = sessionData?.session?.user || null;
+
+          // A cached profile is not proof of authentication. Clear stale local identity.
+          if (!authUser && state.currentUser) {
+            state.currentUser = null;
+            state.messages = [];
+            state.activeChatId = '';
+            state.mobileChatOpen = false;
+            if (window.__veisOnlineHeartbeatTimer) { clearInterval(window.__veisOnlineHeartbeatTimer); window.__veisOnlineHeartbeatTimer = null; }
+            window.__veisFeedbackLoaded = false;
+            window.__veisFeedbackItems = [];
+            window.__veisFeedbackError = '';
+            saveState();
+          }
 
           if (authUser) {
             const { data: profile } = await supabaseClient
@@ -4834,6 +4847,13 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       // ==========================================
       async function loadVEISFeedback(force = false) {
         if (!state.currentUser || !isUserAdmin() || !supabaseClient) return;
+        const { data: authData, error: authError } = await supabaseClient.auth.getSession();
+        if (authError || !authData?.session?.user?.id || authData.session.user.id !== state.currentUser.id) {
+          window.__veisFeedbackError = 'Your VEIS admin session is not active on this device. Please sign out, sign in again, and refresh the inbox.';
+          window.__veisFeedbackLoaded = false;
+          if (state.currentRoute === 'feedback') renderApp();
+          return;
+        }
         if (window.__veisFeedbackLoading) return;
         if (window.__veisFeedbackLoaded && !force) return;
 
@@ -4955,6 +4975,11 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
       async function saveVEISFeedbackAdminUpdate(form) {
         if (!isUserAdmin() || !state.currentUser || !supabaseClient) { showToast('You are not authorised to manage feedback.'); return; }
+        const { data: authData, error: authError } = await supabaseClient.auth.getSession();
+        if (authError || !authData?.session?.user?.id || authData.session.user.id !== state.currentUser.id) {
+          showToast('Your VEIS admin session has expired. Please sign in again.');
+          return;
+        }
         const feedbackId = form.getAttribute('data-feedback-admin-form');
         const status = (form.querySelector('[name="status"]')?.value || '').trim();
         const adminNotes = (form.querySelector('[name="admin_notes"]')?.value || '').trim();
@@ -8607,6 +8632,11 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
           const userId = state.currentUser.id;
           try {
+            const { data: authData, error: authError } = await supabaseClient.auth.getSession();
+            if (authError || !authData?.session?.user?.id || authData.session.user.id !== userId) {
+              showToast('Your VEIS login session is not active. Please sign in again.');
+              return;
+            }
             const { data: existingLike, error: lookupError } = await supabaseClient
               .from('post_likes')
               .select('post_id')
@@ -9387,7 +9417,23 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                     syncTotalVCoinBalance();
                   }
                 }
-              } catch (err) {}
+              } catch (err) {
+                console.error('VEIS sign-in/session verification failed:', err);
+                showToast(err?.message || 'VEIS could not verify your login. Please try again.');
+                if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Sign In to VEIS'; }
+                return;
+              }
+            } else {
+              showToast('VEIS account service is unavailable. Please refresh and try again.');
+              if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Sign In to VEIS'; }
+              return;
+            }
+
+            const { data: verifiedSession, error: verifyError } = await supabaseClient.auth.getSession();
+            if (verifyError || !verifiedSession?.session?.user?.id || verifiedSession.session.user.id !== userId) {
+              showToast('Your login was not confirmed by VEIS. Please sign in again.');
+              if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Sign In to VEIS'; }
+              return;
             }
 
             state.currentUser = {
@@ -10496,6 +10542,26 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           cycleLiveStream(e.deltaY > 0 ? 1 : -1);
         }
       }, { passive: true });
+
+      if (supabaseClient?.auth?.onAuthStateChange) {
+        supabaseClient.auth.onAuthStateChange((event, session) => {
+          window.setTimeout(async () => {
+            if (event === 'SIGNED_OUT' || !session?.user) {
+              state.currentUser = null; state.messages = []; state.activeChatId = ''; state.mobileChatOpen = false;
+              if (window.__veisOnlineHeartbeatTimer) { clearInterval(window.__veisOnlineHeartbeatTimer); window.__veisOnlineHeartbeatTimer = null; }
+              window.__veisFeedbackLoaded = false; window.__veisFeedbackItems = []; window.__veisFeedbackError = '';
+              saveState(); if (state.currentRoute === 'feedback') renderApp(); return;
+            }
+            try {
+              await syncWithSupabase();
+              if (state.currentUser?.id === session.user.id) {
+                startVEISLiveSessionSync();
+                if (state.currentRoute === 'feedback' && isUserAdmin()) loadVEISFeedback(true);
+              }
+            } catch (error) { console.error('VEIS auth session synchronization failed:', error); }
+          }, 0);
+        });
+      }
 
       function bootVEISApp() {
         try {
