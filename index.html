@@ -1233,6 +1233,36 @@
 
       let state = loadState();
 
+      // VEIS PWA installation management.
+      let deferredInstallPrompt = null;
+      let veisInstallConfirmed = (
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.navigator.standalone === true
+      );
+
+      function isVEISInstalled() {
+        return (
+          window.matchMedia('(display-mode: standalone)').matches ||
+          window.navigator.standalone === true ||
+          veisInstallConfirmed
+        );
+      }
+
+      window.addEventListener('beforeinstallprompt', (event) => {
+        event.preventDefault();
+        deferredInstallPrompt = event;
+        if (typeof renderSidebar === 'function') renderSidebar();
+      });
+
+      window.addEventListener('appinstalled', () => {
+        deferredInstallPrompt = null;
+        veisInstallConfirmed = true;
+        if (typeof renderSidebar === 'function') renderSidebar();
+        if (typeof showToast === 'function') {
+          showToast('VEIS has been successfully installed!');
+        }
+      });
+
       function saveState() {
         try {
           const toSave = { ...state, activeBroadcast: null };
@@ -2856,7 +2886,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           label: 'Feedback',
           icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-4-.9L3 21l1.9-5.5a8.4 8.4 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3H13a8.5 8.5 0 0 1 8 8.5z"/></svg>`
         };
-        const isInstalled = !!state.appInstalled;
+        const isInstalled = isVEISInstalled();
 
         const installNavHtml = `
           <button type="button" data-action="install-pwa" class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
@@ -9133,10 +9163,40 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         } else if (action === 'missing-social') {
           showToast(`${actionTarget.getAttribute('data-label')} link has not been added by this member yet.`);
         } else if (action === 'install-pwa') {
-          state.appInstalled = true;
-          saveState();
-          renderSidebar();
-          showToast('VEIS App installed!');
+          if (isVEISInstalled()) {
+            showToast('VEIS is already installed on this device.');
+            return;
+          }
+
+          if (deferredInstallPrompt) {
+            const installPrompt = deferredInstallPrompt;
+            deferredInstallPrompt = null;
+
+            try {
+              await installPrompt.prompt();
+              const choice = await installPrompt.userChoice;
+
+              if (choice && choice.outcome === 'accepted') {
+                showToast('VEIS installation accepted. Completing installation...');
+              } else {
+                showToast('VEIS installation was cancelled.');
+              }
+            } catch (error) {
+              console.error('VEIS installation error:', error);
+              showToast('Unable to start installation. Please try again.');
+            }
+
+            return;
+          }
+
+          const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+          if (isAppleMobile) {
+            showToast('To install VEIS, tap Share and select Add to Home Screen.');
+          } else {
+            showToast('To install VEIS, open your browser menu and select Install App or Add to Home Screen.');
+          }
         } else if (action === 'forgot-password-prompt' || action === 'send-reset-link') {
           const prefill = actionTarget.getAttribute('data-email') || state.currentUser?.email || '';
           openModal(`
