@@ -1,12 +1,12 @@
-const CACHE_NAME = 'veis-pwa-v5';
+
+const CACHE_NAME = 'veis-pwa-v6';
 
 const APP_SHELL = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/icon.svg',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png'
+  '/icon-192.png',
+  '/icon-512.png'
 ];
 
 self.addEventListener('install', event => {
