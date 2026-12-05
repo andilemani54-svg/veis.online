@@ -2837,6 +2837,11 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
         const regularItems = SIDEBAR_ITEMS.filter(i => i.route !== 'settings');
         const settingsItem = SIDEBAR_ITEMS.find(i => i.route === 'settings');
+        const feedbackItem = {
+          route: 'feedback',
+          label: 'Feedback',
+          icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-4-.9L3 21l1.9-5.5a8.4 8.4 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3H13a8.5 8.5 0 0 1 8 8.5z"/></svg>`
+        };
         const isInstalled = !!state.appInstalled;
 
         const installNavHtml = `
@@ -2884,7 +2889,18 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               <span>${settingsItem.label}</span>
             </span>
           </button>
-        ` : '');
+        ` : '') + `
+          <button type="button" data-route="${feedbackItem.route}" class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
+            state.currentRoute === feedbackItem.route
+              ? 'bg-[#2255D6] text-white shadow-sm'
+              : 'text-slate-300 hover:bg-white/10 hover:text-white'
+          }">
+            <span class="flex items-center gap-3">
+              ${feedbackItem.icon}
+              <span>${feedbackItem.label}</span>
+            </span>
+          </button>
+        `;
 
         if (state.currentUser) {
           footer.innerHTML = `
@@ -4812,6 +4828,152 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
       }
 
+      // ==========================================
+      // VEIS FEEDBACK — MEMBER FORM & ADMIN INBOX
+      // Uses the existing public.veis_feedback table.
+      // ==========================================
+      async function loadVEISFeedback(force = false) {
+        if (!state.currentUser || !isUserAdmin() || !supabaseClient) return;
+        if (window.__veisFeedbackLoading) return;
+        if (window.__veisFeedbackLoaded && !force) return;
+
+        window.__veisFeedbackLoading = true;
+        window.__veisFeedbackError = '';
+        try {
+          const { data, error } = await supabaseClient
+            .from('veis_feedback')
+            .select('id, user_id, category, subject, message, status, admin_notes, created_at, updated_at')
+            .order('created_at', { ascending: false })
+            .limit(100);
+          if (error) throw error;
+          window.__veisFeedbackItems = Array.isArray(data) ? data : [];
+          window.__veisFeedbackLoaded = true;
+        } catch (error) {
+          console.error('VEIS feedback inbox loading failed:', error);
+          window.__veisFeedbackError = error.message || 'Could not load feedback.';
+        } finally {
+          window.__veisFeedbackLoading = false;
+          if (state.currentRoute === 'feedback') renderApp();
+        }
+      }
+
+      function renderVEISFeedbackView() {
+        if (!state.currentUser) {
+          return `
+            <section class="max-w-3xl space-y-4">
+              <h1 class="text-2xl font-extrabold text-[#0F172A]">VEIS Feedback</h1>
+              <div class="rounded-2xl border border-[#E6ECF5] bg-white p-5">
+                <p class="text-sm text-[#475569]">Please sign in to submit feedback.</p>
+                <button type="button" data-action="open-auth" data-mode="login" class="mt-3 rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-bold text-white">Sign In</button>
+              </div>
+            </section>`;
+        }
+
+        if (isUserAdmin()) {
+          if (!window.__veisFeedbackLoaded && !window.__veisFeedbackLoading && !window.__veisFeedbackError) {
+            window.setTimeout(() => loadVEISFeedback(), 0);
+          }
+          const items = Array.isArray(window.__veisFeedbackItems) ? window.__veisFeedbackItems : [];
+          const loading = !!window.__veisFeedbackLoading;
+          const loadError = window.__veisFeedbackError || '';
+          const counts = ['new', 'reviewing', 'resolved', 'closed'];
+          const statusClasses = {
+            new: 'bg-blue-50 text-blue-700 border-blue-200',
+            reviewing: 'bg-amber-50 text-amber-700 border-amber-200',
+            resolved: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+            closed: 'bg-slate-100 text-slate-600 border-slate-200'
+          };
+          return `
+            <section class="max-w-5xl space-y-5">
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div><p class="text-xs font-bold uppercase tracking-wider text-[#2255D6]">VEIS Administration</p><h1 class="text-2xl font-extrabold text-[#0F172A]">Feedback Inbox</h1><p class="mt-1 text-sm text-[#64748B]">Review member feedback and manage its progress.</p></div>
+                <button type="button" data-action="refresh-feedback" class="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-bold text-[#334155]">Refresh Inbox</button>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                ${counts.map(status => `<div class="rounded-xl border border-[#E6ECF5] bg-white p-3"><p class="text-xs text-[#64748B] capitalize">${status}</p><p class="mt-1 text-xl font-extrabold text-[#0F172A]">${items.filter(item => (item.status || 'new') === status).length}</p></div>`).join('')}
+              </div>
+              ${loadError ? `<div class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">${escapeHtml(loadError)}</div>` : ''}
+              ${loading ? `<div class="rounded-2xl border border-[#E6ECF5] bg-white p-8 text-center text-sm text-[#64748B]">Loading feedback submissions…</div>` : ''}
+              ${!loading && !loadError && !items.length ? `<div class="rounded-2xl border border-dashed border-[#CBD5E1] bg-white p-8 text-center"><h2 class="font-bold text-[#0F172A]">No feedback submissions yet</h2><p class="mt-1 text-sm text-[#64748B]">New member submissions will appear here.</p></div>` : ''}
+              <div class="space-y-4">
+                ${items.map(item => {
+                  const status = counts.includes(item.status) ? item.status : 'new';
+                  const created = item.created_at ? new Date(item.created_at).toLocaleString() : 'Date unavailable';
+                  return `<article class="rounded-2xl border border-[#E6ECF5] bg-white p-4 sm:p-5 space-y-3">
+                    <div class="flex flex-wrap items-start justify-between gap-2"><div class="min-w-0"><span class="inline-flex rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase ${statusClasses[status]}">${escapeHtml(status)}</span><p class="mt-2 text-xs font-semibold text-[#2255D6]">${escapeHtml(item.category || 'General Feedback')}</p><h2 class="mt-1 break-words text-base font-extrabold text-[#0F172A]">${escapeHtml(item.subject || 'No subject')}</h2></div><span class="text-[10px] text-[#64748B]">${escapeHtml(created)}</span></div>
+                    <p class="whitespace-pre-wrap break-words text-sm leading-relaxed text-[#475569]">${escapeHtml(item.message || '')}</p>
+                    <p class="break-all text-[10px] text-[#94A3B8]">Member ID: ${escapeHtml(item.user_id || '')}</p>
+                    <form data-feedback-admin-form="${escapeHtml(item.id)}" class="space-y-3 border-t border-[#E6ECF5] pt-3">
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><div><label class="mb-1 block text-xs font-bold text-[#475569]">Submission status</label><select name="status" class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-sm"><option value="new" ${status === 'new' ? 'selected' : ''}>New</option><option value="reviewing" ${status === 'reviewing' ? 'selected' : ''}>Reviewing</option><option value="resolved" ${status === 'resolved' ? 'selected' : ''}>Resolved</option><option value="closed" ${status === 'closed' ? 'selected' : ''}>Closed</option></select></div>
+                      <div><label class="mb-1 block text-xs font-bold text-[#475569]">Admin notes</label><textarea name="admin_notes" rows="2" maxlength="5000" placeholder="Internal notes for VEIS administration" class="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm">${escapeHtml(item.admin_notes || '')}</textarea></div></div>
+                      <button type="submit" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-bold text-white">Save Update</button>
+                    </form>
+                  </article>`;
+                }).join('')}
+              </div>
+            </section>`;
+        }
+
+        return `
+          <section class="max-w-3xl space-y-5">
+            <div><p class="text-xs font-bold uppercase tracking-wider text-[#2255D6]">Help improve VEIS</p><h1 class="text-2xl font-extrabold text-[#0F172A]">Feedback</h1><p class="mt-1 text-sm leading-relaxed text-[#64748B]">Share suggestions, report problems and tell us what you would like VEIS to improve.</p></div>
+            <div class="rounded-2xl border border-[#E6ECF5] bg-white p-4 sm:p-6">
+              <form id="veisFeedbackForm" class="space-y-4">
+                <div><label for="veisFeedbackCategory" class="mb-1.5 block text-xs font-bold text-[#334155]">Feedback category *</label><select id="veisFeedbackCategory" name="category" required class="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-3 text-sm"><option value="">Choose a category</option><option value="Suggestion">Suggestion</option><option value="Bug Report">Bug Report</option><option value="General Feedback">General Feedback</option><option value="Other">Other</option></select></div>
+                <div><label for="veisFeedbackSubject" class="mb-1.5 block text-xs font-bold text-[#334155]">Subject *</label><input id="veisFeedbackSubject" name="subject" type="text" required minlength="3" maxlength="160" placeholder="Briefly describe your feedback" class="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-3 text-sm" /></div>
+                <div><label for="veisFeedbackMessage" class="mb-1.5 block text-xs font-bold text-[#334155]">Your feedback *</label><textarea id="veisFeedbackMessage" name="message" required minlength="10" maxlength="5000" rows="7" placeholder="Explain your suggestion, experience or the problem you encountered…" class="w-full resize-y rounded-xl border border-[#E2E8F0] px-3.5 py-3 text-sm"></textarea><p class="mt-1 text-[11px] text-[#94A3B8]">Please do not include passwords or confidential financial information.</p></div>
+                <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[#E6ECF5] pt-4"><p class="text-xs text-[#64748B]">Your submission is private and visible to the designated VEIS admin.</p><button id="veisFeedbackSubmitBtn" type="submit" class="rounded-xl bg-[#2255D6] px-5 py-3 text-xs font-bold text-white">Submit Feedback</button></div>
+              </form>
+            </div>
+          </section>`;
+      }
+
+      async function submitVEISFeedback(form) {
+        if (!state.currentUser) { showAuthModal('login'); return; }
+        if (!supabaseClient) { showToast('Feedback service is unavailable. Please try again later.'); return; }
+        const category = (form.querySelector('[name="category"]')?.value || '').trim();
+        const subject = (form.querySelector('[name="subject"]')?.value || '').trim();
+        const message = (form.querySelector('[name="message"]')?.value || '').trim();
+        const button = document.getElementById('veisFeedbackSubmitBtn');
+        if (!['Suggestion', 'Bug Report', 'General Feedback', 'Other'].includes(category) || subject.length < 3 || subject.length > 160 || message.length < 10 || message.length > 5000) {
+          showToast('Please check the category, subject (3–160 characters) and message (10–5,000 characters).');
+          return;
+        }
+        if (button) { button.disabled = true; button.textContent = 'Submitting…'; }
+        try {
+          const { error } = await supabaseClient.from('veis_feedback').insert({ user_id: state.currentUser.id, category, subject, message, status: 'new' });
+          if (error) throw error;
+          form.reset();
+          showToast('Thank you. Your feedback has been submitted privately to VEIS.');
+        } catch (error) {
+          console.error('VEIS feedback submission failed:', error);
+          showToast(error.message || 'Your feedback could not be submitted. Please try again.');
+        } finally {
+          if (button) { button.disabled = false; button.textContent = 'Submit Feedback'; }
+        }
+      }
+
+      async function saveVEISFeedbackAdminUpdate(form) {
+        if (!isUserAdmin() || !state.currentUser || !supabaseClient) { showToast('You are not authorised to manage feedback.'); return; }
+        const feedbackId = form.getAttribute('data-feedback-admin-form');
+        const status = (form.querySelector('[name="status"]')?.value || '').trim();
+        const adminNotes = (form.querySelector('[name="admin_notes"]')?.value || '').trim();
+        if (!feedbackId || !['new', 'reviewing', 'resolved', 'closed'].includes(status)) { showToast('Please select a valid feedback status.'); return; }
+        const button = form.querySelector('button[type="submit"]');
+        if (button) { button.disabled = true; button.textContent = 'Saving…'; }
+        try {
+          const { error } = await supabaseClient.from('veis_feedback').update({ status, admin_notes: adminNotes, updated_at: new Date().toISOString() }).eq('id', feedbackId);
+          if (error) throw error;
+          window.__veisFeedbackLoaded = false;
+          await loadVEISFeedback(true);
+          showToast('Feedback record updated.');
+        } catch (error) {
+          console.error('VEIS feedback update failed:', error);
+          showToast(error.message || 'Could not update this feedback record.');
+          if (button) { button.disabled = false; button.textContent = 'Save Update'; }
+        }
+      }
+
       function renderSecondaryDestination(route) {
         if (!Array.isArray(state.businessPlans)) state.businessPlans = [];
         const adminMode = isUserAdmin();
@@ -6240,6 +6402,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         else if (route === 'profile') container.innerHTML = renderProfileView(state.routeParam);
         else if (route === 'connect') container.innerHTML = renderConnectView();
         else if (route === 'settings') container.innerHTML = renderSettingsView();
+        else if (route === 'feedback') container.innerHTML = renderVEISFeedbackView();
         else container.innerHTML = renderSecondaryDestination(route);
         observeVisiblePostCards();
       }
@@ -7863,6 +8026,13 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
         const action = actionTarget.getAttribute('data-action');
 
+        if (action === 'refresh-feedback') {
+          window.__veisFeedbackLoaded = false;
+          window.__veisFeedbackError = '';
+          await loadVEISFeedback(true);
+          return;
+        }
+
         if (action === 'toggle-post-expand') {
           const postId = actionTarget.getAttribute('data-id');
           const text = document.querySelector(`[data-post-text="${CSS.escape(postId)}"]`);
@@ -8991,6 +9161,18 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       });
 
       document.addEventListener('submit', async (e) => {
+        if (e.target && e.target.id === 'veisFeedbackForm') {
+          e.preventDefault();
+          await submitVEISFeedback(e.target);
+          return;
+        }
+        const feedbackAdminForm = e.target.closest ? e.target.closest('[data-feedback-admin-form]') : null;
+        if (feedbackAdminForm) {
+          e.preventDefault();
+          await saveVEISFeedbackAdminUpdate(feedbackAdminForm);
+          return;
+        }
+
         const replyForm = e.target.closest ? e.target.closest('[data-group-reply-form]') : null;
         if (replyForm) {
           e.preventDefault();
