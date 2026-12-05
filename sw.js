@@ -1,10 +1,12 @@
-const CACHE_NAME = 'veis-pwa-v4';
+const CACHE_NAME = 'veis-pwa-v5';
 
 const APP_SHELL = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/icon.svg'
+  '/icon.svg',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png'
 ];
 
 self.addEventListener('install', event => {
@@ -37,6 +39,7 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   if (url.origin !== self.location.origin) return;
 
+  // Never cache authenticated Supabase/API traffic.
   if (
     url.pathname.includes('/rest/') ||
     url.pathname.includes('/auth/') ||
