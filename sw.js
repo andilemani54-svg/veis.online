@@ -1,15 +1,10 @@
-
-const CACHE_NAME = 'veis-pwa-v3';
+const CACHE_NAME = 'veis-pwa-v4';
 
 const APP_SHELL = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/icon.svg',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/icons/icon-192-maskable.png',
-  '/icons/icon-512-maskable.png'
+  '/icon.svg'
 ];
 
 self.addEventListener('install', event => {
@@ -26,7 +21,8 @@ self.addEventListener('activate', event => {
       Promise.all(
         keys
           .filter(key =>
-            key.startsWith('veis-pwa-') && key !== CACHE_NAME
+            key.startsWith('veis-pwa-') &&
+            key !== CACHE_NAME
           )
           .map(key => caches.delete(key))
       )
@@ -39,8 +35,6 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
 
   if (request.method !== 'GET') return;
-
-  // Never cache Supabase, authentication, API or external requests.
   if (url.origin !== self.location.origin) return;
 
   if (
@@ -51,7 +45,6 @@ self.addEventListener('fetch', event => {
     url.pathname.includes('/realtime/')
   ) return;
 
-  // Network-first for page navigation.
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -72,7 +65,6 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Cache-first only for the known app-shell resources.
   if (APP_SHELL.includes(url.pathname)) {
     event.respondWith(
       caches.match(request).then(cached =>
