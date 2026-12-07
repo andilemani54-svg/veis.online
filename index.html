@@ -290,14 +290,30 @@
       word-break: normal;
     }
     .veis-post-media {
+      display: block;
       width: 100%;
       max-width: 100%;
+      min-width: 0;
       overflow: hidden;
+      box-sizing: border-box;
+      border-radius: 12px;
     }
-    .veis-post-media img,
-    .veis-post-media video {
+
+    .veis-post-media img {
+      display: block;
+      width: 100%;
       max-width: 100%;
       height: auto;
+    }
+
+    .veis-post-media video {
+      display: block;
+      width: 100%;
+      max-width: 100%;
+      height: auto;
+      max-height: none;
+      object-fit: contain;
+      background: #0f172a;
     }
     .veis-post-actions {
       grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
@@ -3127,7 +3143,14 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         } else if (post.mediaType === 'video' && post.mediaUrl) {
           mediaHtml = `
             <div class="veis-post-media mt-3 rounded-xl border border-[#E6ECF5] bg-slate-900">
-              <video src="${escapeHtml(post.mediaUrl)}" controls playsinline class="block w-full max-h-[420px]"></video>
+              <video
+                src="${escapeHtml(post.mediaUrl)}"
+                controls
+                playsinline
+                preload="metadata"
+                class="block w-full h-auto max-w-full"
+                style="width:100%;height:auto;max-height:none;object-fit:contain;"
+              ></video>
             </div>
           `;
         }
