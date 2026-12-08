@@ -2874,6 +2874,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
       const SIDEBAR_ITEMS = [
         { route: 'home', label: 'Home', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z"/></svg>` },
+        { route: 'economy', label: 'Economy', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18M7 14l4-4 4 3 6-7"/></svg>` },
         { route: 'live', label: 'Live Channel', badge: 'LIVE', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path stroke-linecap="round" d="M19 5l2-2"/></svg>` },
         { route: 'profile', label: 'My Profile', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM12 14a7 7 0 0 0-7 7h14a7 7 0 0 0-7-7z"/></svg>` },
         { route: 'connect', label: 'Connect', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM3 20a6 6 0 0 1 12 0v1H3v-1z"/></svg>` },
@@ -5053,7 +5054,183 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
       }
 
+      // ==========================================
+      // VEIS AFRICAN ECONOMY — MANUALLY PUBLISHED DATA
+      // Public records are read from veis_economy_records.
+      // Only the designated VEIS administrator can publish.
+      // ==========================================
+      const VEIS_AFRICAN_COUNTRIES = [
+        ['DZ','Algeria'],['AO','Angola'],['BJ','Benin'],['BW','Botswana'],['BF','Burkina Faso'],['BI','Burundi'],['CV','Cabo Verde'],['CM','Cameroon'],['CF','Central African Republic'],['TD','Chad'],['KM','Comoros'],['CG','Republic of the Congo'],['CD','Democratic Republic of the Congo'],['CI',"Côte d’Ivoire"],['DJ','Djibouti'],['EG','Egypt'],['GQ','Equatorial Guinea'],['ER','Eritrea'],['SZ','Eswatini'],['ET','Ethiopia'],['GA','Gabon'],['GM','Gambia'],['GH','Ghana'],['GN','Guinea'],['GW','Guinea-Bissau'],['KE','Kenya'],['LS','Lesotho'],['LR','Liberia'],['LY','Libya'],['MG','Madagascar'],['MW','Malawi'],['ML','Mali'],['MR','Mauritania'],['MU','Mauritius'],['MA','Morocco'],['MZ','Mozambique'],['NA','Namibia'],['NE','Niger'],['NG','Nigeria'],['RW','Rwanda'],['ST','São Tomé and Príncipe'],['SN','Senegal'],['SC','Seychelles'],['SL','Sierra Leone'],['SO','Somalia'],['ZA','South Africa'],['SS','South Sudan'],['SD','Sudan'],['TZ','Tanzania'],['TG','Togo'],['TN','Tunisia'],['UG','Uganda'],['ZM','Zambia'],['ZW','Zimbabwe']
+      ];
+      window.__veisEconomyRecords = window.__veisEconomyRecords || [];
+      window.__veisEconomyCountry = window.__veisEconomyCountry || 'ZA';
+      window.__veisEconomyPeriod = window.__veisEconomyPeriod || 'monthly';
+      window.__veisEconomyLoading = false;
+      window.__veisEconomyLoaded = false;
+      window.__veisEconomyError = '';
+
+      function veisEconomyCountryName(code) {
+        return VEIS_AFRICAN_COUNTRIES.find(x => x[0] === code)?.[1] || 'Africa';
+      }
+      function veisEconomyMoney(value, currency='ZAR') {
+        const n = Number(value || 0);
+        try { return new Intl.NumberFormat('en-ZA', { style:'currency', currency, maximumFractionDigits:0 }).format(n); }
+        catch (_) { return `${currency} ${n.toLocaleString()}`; }
+      }
+      function veisEconomyRecordsFor(code, type) {
+        return (window.__veisEconomyRecords || []).filter(r => r.country_code === code && (!type || r.record_type === type));
+      }
+      async function loadVEISEconomyRecords(force=false) {
+        if (!supabaseClient) { window.__veisEconomyError = 'The VEIS database connection is unavailable.'; return; }
+        if (window.__veisEconomyLoading || (window.__veisEconomyLoaded && !force)) return;
+        window.__veisEconomyLoading = true;
+        window.__veisEconomyError = '';
+        try {
+          let query = supabaseClient.from('veis_economy_records').select('*').order('period_start', { ascending:true }).limit(2000);
+          if (!isUserAdmin()) query = query.eq('status','published');
+          const { data, error } = await query;
+          if (error) throw error;
+          window.__veisEconomyRecords = Array.isArray(data) ? data : [];
+          window.__veisEconomyLoaded = true;
+        } catch (error) {
+          console.error('VEIS Economy data load failed:', error);
+          window.__veisEconomyError = error.message || 'Could not load published economic data.';
+        } finally {
+          window.__veisEconomyLoading = false;
+          if (state.currentRoute === 'economy') renderApp();
+        }
+      }
+      function renderVEISEconomicProgressChart(records) {
+        const rows = [...records].filter(r => r.record_type === 'economy' && r.status === 'published' && r.metrics?.gdp_value != null).sort((a,b)=>String(a.period_start).localeCompare(String(b.period_start))).slice(-8);
+        if (!rows.length) return '<div class="py-5 text-center text-xs text-[#64748B]">Awaiting published country data</div>';
+        const values=rows.map(r=>Number(r.metrics.gdp_value||0)); const max=Math.max(1,...values); const min=Math.min(0,...values);
+        const pts=values.map((v,i)=>({x:22+i*(286/Math.max(1,values.length-1)),y:76-((v-min)/(max-min||1))*54}));
+        const line=pts.map((p,i)=>`${i?'L':'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+        const area=`${line} L ${pts[pts.length-1].x.toFixed(1)} 82 L ${pts[0].x.toFixed(1)} 82 Z`;
+        return `<svg viewBox="0 0 320 100" role="img" aria-label="Country GDP progress" class="w-full h-auto"><path d="${area}" fill="#299D79" opacity=".10"/><path d="${line}" fill="none" stroke="#299D79" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>${pts.map(p=>`<circle cx="${p.x}" cy="${p.y}" r="2.5" fill="#299D79"/>`).join('')}${rows.map((r,i)=>`<text x="${pts[i].x}" y="96" text-anchor="middle" font-size="9" fill="currentColor" opacity=".7">${escapeHtml(String(r.period_start).slice(0,4))}</text>`).join('')}</svg>`;
+      }
+
+      function renderVEISEconomyChart(records, period) {
+        const sorted = [...records].filter(r => r.record_type === 'veis_revenue' && r.status === 'published').sort((a,b) => String(a.period_start).localeCompare(String(b.period_start)));
+        const now = new Date();
+        const buckets = [];
+        if (period === 'monthly') {
+          for (let i=11;i>=0;i--) {
+            const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+            const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-01`;
+            const row = sorted.find(r => String(r.period_start).slice(0,10) === key);
+            buckets.push({label:d.toLocaleDateString('en',{month:'short',year:'2-digit'}), value:Number(row?.metrics?.revenue_amount || 0), currency:row?.currency_code || 'ZAR'});
+          }
+        } else {
+          const years = [...new Set(sorted.map(r => String(r.period_start).slice(0,4)))].sort().slice(-8);
+          years.forEach(y => {
+            const rows = sorted.filter(r => String(r.period_start).startsWith(y));
+            buckets.push({label:y, value:rows.reduce((sum,r)=>sum+Number(r.metrics?.revenue_amount||0),0), currency:rows[0]?.currency_code||'ZAR'});
+          });
+          if (!buckets.length) buckets.push({label:'2026',value:0,currency:'ZAR'});
+        }
+        const max = Math.max(1,...buckets.map(x=>x.value));
+        const pts = buckets.map((b,i)=>({x:22+i*(286/Math.max(1,buckets.length-1)),y:78-(b.value/max)*58}));
+        const line = pts.map((p,i)=>`${i?'L':'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+        const area = `${line} L ${pts[pts.length-1].x.toFixed(1)} 82 L ${pts[0].x.toFixed(1)} 82 Z`;
+        const labels = buckets.length <= 6 ? buckets : [buckets[0],buckets[Math.floor((buckets.length-1)/2)],buckets[buckets.length-1]];
+        return `<svg viewBox="0 0 320 112" role="img" aria-label="VEIS revenue trend" class="w-full h-auto">
+          ${[20,40,60,80].map(y=>`<line x1="20" y1="${y}" x2="308" y2="${y}" stroke="currentColor" opacity=".12" stroke-dasharray="3 3"/>`).join('')}
+          <path d="${area}" fill="#299D79" opacity=".12"/><path d="${line}" fill="none" stroke="#299D79" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+          ${pts.map(p=>`<circle cx="${p.x}" cy="${p.y}" r="2.8" fill="#299D79"/>`).join('')}
+          ${labels.map((b)=>{const idx=buckets.indexOf(b);return `<text x="${pts[idx].x}" y="101" text-anchor="middle" font-size="9" fill="currentColor" opacity=".7">${escapeHtml(b.label)}</text>`}).join('')}
+        </svg>`;
+      }
+      function renderVEISEconomyView() {
+        const code = window.__veisEconomyCountry || 'ZA';
+        const country = veisEconomyCountryName(code);
+        const all = veisEconomyRecordsFor(code);
+        const economy = all.filter(r=>r.record_type==='economy' && r.status==='published').sort((a,b)=>String(b.period_start).localeCompare(String(a.period_start)))[0];
+        const revenueRows = all.filter(r=>r.record_type==='veis_revenue' && r.status==='published');
+        const impact = all.filter(r=>r.record_type==='veis_impact' && r.status==='published').sort((a,b)=>String(b.period_start).localeCompare(String(a.period_start)))[0];
+        const latestRevenue = revenueRows.reduce((sum,r)=>sum+Number(r.metrics?.revenue_amount||0),0);
+        const latestCurrency = revenueRows[revenueRows.length-1]?.currency_code || 'ZAR';
+        const revenueGrowth = revenueRows.length ? Number(revenueRows[revenueRows.length-1]?.metrics?.revenue_growth_pct || 0) : 0;
+        const period = window.__veisEconomyPeriod || 'monthly';
+        const admin = isUserAdmin();
+        const dataError = window.__veisEconomyError;
+        return `
+          <section class="max-w-4xl mx-auto space-y-5">
+            <div><p class="text-xs font-bold uppercase tracking-wider text-[#2255D6]">VEIS · Africa</p><h1 class="text-2xl font-extrabold text-[#0F172A]">Economy</h1></div>
+            <div class="relative">
+              <label for="veisEconomyCountrySearch" class="sr-only">Search African countries</label>
+              <input id="veisEconomyCountrySearch" list="veisEconomyCountryList" value="${escapeHtml(country)}" placeholder="Search African countries..." autocomplete="off" class="w-full rounded-2xl border border-[#E2E8F0] bg-white px-4 py-3 text-sm text-[#0F172A] shadow-xs focus:border-[#2255D6] focus:outline-none" />
+              <datalist id="veisEconomyCountryList">${VEIS_AFRICAN_COUNTRIES.map(c=>`<option value="${escapeHtml(c[1])}"></option>`).join('')}</datalist>
+            </div>
+            ${dataError ? `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">${escapeHtml(dataError)} ${admin ? 'Run the VEIS Economy SQL setup before publishing records.' : ''}</div>` : ''}
+            <div class="grid grid-cols-2 gap-3">
+              <article class="min-w-0 rounded-2xl border border-[#E6ECF5] bg-white p-3 sm:p-4 space-y-2">
+                <h2 class="text-base sm:text-lg font-extrabold text-[#0F172A]">Economy</h2><p class="text-xs sm:text-sm text-[#64748B]">${escapeHtml(country)}</p>
+                <p class="text-xl sm:text-2xl font-extrabold text-[#0F172A]">${economy?.metrics?.gdp_value != null ? veisEconomyMoney(economy.metrics.gdp_value,economy.currency_code||'USD') : 'GDP'}</p>
+                <p class="text-xs sm:text-sm text-[#64748B]">Unemployment: <strong>${economy?.metrics?.unemployment_rate != null ? Number(economy.metrics.unemployment_rate).toFixed(1)+'%' : '—'}</strong></p>
+                <p class="text-xs sm:text-sm text-[#64748B]">Balance of payments: <strong>${economy?.metrics?.bop_balance != null ? veisEconomyMoney(economy.metrics.bop_balance,economy.currency_code||'USD') : '—'}</strong></p>
+                <p class="text-xs sm:text-sm text-[#64748B]">GDP growth: <strong>${economy?.metrics?.gdp_growth != null ? Number(economy.metrics.gdp_growth).toFixed(1)+'%' : '—'}</strong></p>
+                <p class="text-[10px] text-slate-400">${economy ? `Reporting year ${escapeHtml(String(economy.period_start).slice(0,4))}` : 'Awaiting first VEIS publication'}</p>
+              </article>
+              <article class="min-w-0 rounded-2xl border border-[#E6ECF5] bg-white p-3 sm:p-4 space-y-2">
+                <h2 class="text-base sm:text-lg font-extrabold text-[#0F172A]">VEIS</h2><p class="text-xs sm:text-sm text-[#64748B]">${escapeHtml(country)}</p>
+                <p class="text-xl sm:text-2xl font-extrabold text-[#0F172A]">${latestRevenue ? veisEconomyMoney(latestRevenue,latestCurrency) : 'Revenue'}</p>
+                <p class="text-xs sm:text-sm text-[#64748B]">Capital invested: <strong>${impact?.metrics?.capital_invested != null ? veisEconomyMoney(impact.metrics.capital_invested,impact.currency_code||'ZAR') : '—'}</strong></p>
+                <p class="text-xs sm:text-sm text-[#64748B]">Businesses supported: <strong>${impact?.metrics?.businesses_supported ?? '—'}</strong></p>
+                <p class="text-xs sm:text-sm text-[#64748B]">Employment impact: <strong>${impact?.metrics?.jobs_created ?? '—'}</strong></p>
+                <p class="text-[10px] text-slate-400">${revenueRows.length ? 'Published revenue records' : 'Awaiting first VEIS publication'}</p>
+              </article>
+            </div>
+            <div class="border-t border-[#E6ECF5] pt-5 space-y-4">
+              <div><h2 class="text-lg font-extrabold text-[#0F172A]">Economic development over time</h2><p class="text-sm text-[#64748B] mt-1">A simple historical comparison, starting December 8, 2026.</p></div>
+              <article class="rounded-2xl bg-[#F1F5F9] p-4 space-y-2">
+                <div class="flex items-center justify-between gap-2"><h3 class="text-base font-extrabold text-[#0F172A]">Country economic progress</h3><span class="rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#475569]">Annual</span></div>
+                ${renderVEISEconomicProgressChart(all)}
+                ${economy ? `<div class="grid grid-cols-2 gap-2 text-xs text-[#475569]"><span>Latest GDP ${veisEconomyMoney(economy.metrics.gdp_value,economy.currency_code||'USD')}</span><span>Growth ${Number(economy.metrics.gdp_growth||0).toFixed(1)}%</span></div>` : ''}
+                <p class="text-xs text-[#64748B]">Actual published data determines the trend. National statistics are shown with their reporting year and source.</p>
+              </article>
+              <article class="rounded-2xl bg-[#F1F5F9] p-4 space-y-3">
+                <div><h3 class="text-base font-extrabold text-[#0F172A]">VEIS capital raised</h3><p class="text-xs text-[#64748B] mt-1">Revenue generated in ${escapeHtml(country)} through advertisements and subscriptions.</p></div>
+                <div class="flex items-end justify-between gap-3"><div><p class="text-2xl font-extrabold text-[#0F172A]">${veisEconomyMoney(latestRevenue,latestCurrency)}</p><p class="text-[11px] text-[#64748B]">Total published revenue</p></div><div class="text-right"><p class="text-lg font-extrabold ${revenueGrowth>=0?'text-emerald-700':'text-rose-700'}">${revenueRows.length ? (revenueGrowth>0?'+':'')+revenueGrowth.toFixed(1)+'%' : '—'}</p><p class="text-[11px] text-[#64748B]">Latest reported growth</p></div></div>
+                <div class="flex items-center gap-1 rounded-xl bg-white p-1"><button type="button" data-action="veis-economy-period" data-period="monthly" class="flex-1 rounded-lg px-3 py-2 text-xs font-bold ${period==='monthly'?'bg-[#2255D6] text-white':'text-[#64748B]'}">Monthly</button><button type="button" data-action="veis-economy-period" data-period="annual" class="flex-1 rounded-lg px-3 py-2 text-xs font-bold ${period==='annual'?'bg-[#2255D6] text-white':'text-[#64748B]'}">Annual</button></div>
+                ${renderVEISEconomyChart(revenueRows,period)}
+                <p class="text-[11px] text-[#64748B]">Revenue is displayed in ${escapeHtml(latestCurrency)}. Percentage growth compares with the previous published period. No figures are estimated.</p>
+              </article>
+              <article class="rounded-2xl bg-[#F1F5F9] p-4 space-y-2"><h3 class="text-base font-extrabold text-[#0F172A]">Understanding our contribution</h3><p class="text-sm text-[#475569]">${escapeHtml(impact?.summary || economy?.summary || `VEIS will publish verified information about its business-development contribution in ${country}. Revenue raised, capital reinvested, businesses supported and employment impact will be reported separately.`)}</p></article>
+            </div>
+            ${admin ? `<details class="rounded-2xl border border-[#CBD5E1] bg-white p-4"><summary class="cursor-pointer text-sm font-extrabold text-[#0F172A]">Admin · Publish country data</summary><form id="veisEconomyAdminForm" class="mt-4 space-y-3"><p class="text-xs text-[#64748B]">Publish reviewed figures for the selected country. Records remain drafts until marked Published.</p><div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><label class="text-xs font-semibold text-[#475569]">Record type<select name="record_type" class="mt-1 w-full rounded-lg border border-slate-200 p-2"><option value="economy">Country economy (annual)</option><option value="veis_revenue">VEIS revenue (monthly)</option><option value="veis_impact">VEIS impact</option></select></label><label class="text-xs font-semibold text-[#475569]">Reporting period<input name="period_start" type="date" value="2026-12-08" required class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">Currency code<input name="currency_code" value="${escapeHtml(latestCurrency)}" maxlength="3" class="mt-1 w-full rounded-lg border border-slate-200 p-2 uppercase"/></label><label class="text-xs font-semibold text-[#475569]">Publication status<select name="status" class="mt-1 w-full rounded-lg border border-slate-200 p-2"><option value="draft">Save as draft</option><option value="published">Publish publicly</option></select></label></div><div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><label class="text-xs font-semibold text-[#475569]">GDP value<input name="gdp_value" type="number" step="any" placeholder="GDP (economy record)" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">Unemployment rate (%)<input name="unemployment_rate" type="number" step="any" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">Balance of payments<input name="bop_balance" type="number" step="any" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">GDP growth (%)<input name="gdp_growth" type="number" step="any" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">Revenue raised<input name="revenue_amount" type="number" min="0" step="any" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">Revenue growth (%)<input name="revenue_growth_pct" type="number" step="any" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">Capital invested<input name="capital_invested" type="number" min="0" step="any" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">Businesses supported<input name="businesses_supported" type="number" min="0" step="1" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">Jobs created<input name="jobs_created" type="number" min="0" step="1" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">Jobs sustained<input name="jobs_sustained" type="number" min="0" step="1" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label></div><label class="block text-xs font-semibold text-[#475569]">Source / explanation<textarea name="summary" rows="2" class="mt-1 w-full rounded-lg border border-slate-200 p-2" placeholder="Source, reporting notes and contribution summary"></textarea></label><div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><label class="text-xs font-semibold text-[#475569]">Source name<input name="source_name" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label><label class="text-xs font-semibold text-[#475569]">Source URL<input name="source_url" type="url" placeholder="https://" class="mt-1 w-full rounded-lg border border-slate-200 p-2"/></label></div><button type="submit" class="w-full rounded-xl bg-[#2255D6] px-4 py-3 text-sm font-bold text-white">Save VEIS Economy Record</button></form></details>` : ''}
+            <p class="text-[10px] text-[#94A3B8]">VEIS baseline: 8 December 2026 · Economic figures are manually reviewed and published by VEIS.</p>
+          </section>`;
+      }
+      async function saveVEISEconomyRecord(form) {
+        if (!isUserAdmin() || !state.currentUser || !supabaseClient) { showToast('Only the VEIS administrator can publish economy data.'); return; }
+        const fd = new FormData(form);
+        const type = String(fd.get('record_type') || 'economy');
+        let periodStart = String(fd.get('period_start') || '');
+        if (type === 'veis_revenue' && /^\d{4}-\d{2}-\d{2}$/.test(periodStart)) periodStart = periodStart.slice(0,7) + '-01';
+        const countryCode = window.__veisEconomyCountry || 'ZA';
+        const currency = String(fd.get('currency_code') || 'ZAR').trim().toUpperCase();
+        if (!periodStart || !/^[A-Z]{3}$/.test(currency)) { showToast('Enter a reporting date and a valid three-letter currency code.'); return; }
+        const keys = ['gdp_value','unemployment_rate','bop_balance','gdp_growth','revenue_amount','revenue_growth_pct','capital_invested','businesses_supported','jobs_created','jobs_sustained'];
+        const metrics = {};
+        keys.forEach(k=>{const v=String(fd.get(k)||'').trim(); if(v!=='') metrics[k]=Number(v);});
+        const payload = { country_code:countryCode, country_name:veisEconomyCountryName(countryCode), record_type:type, period_type:type==='economy'?'annual':(type==='veis_revenue'?'monthly':'annual'), period_start:periodStart, currency_code:currency, metrics, summary:String(fd.get('summary')||'').trim()||null, source_name:String(fd.get('source_name')||'').trim()||null, source_url:String(fd.get('source_url')||'').trim()||null, status:String(fd.get('status')||'draft'), created_by:state.currentUser.id, updated_at:new Date().toISOString() };
+        if (payload.source_url && !/^https?:\/\//i.test(payload.source_url)) { showToast('Enter a valid source URL.'); return; }
+        const button=form.querySelector('button[type="submit"]'); if(button){button.disabled=true;button.textContent='Saving…';}
+        try {
+          const { error } = await supabaseClient.from('veis_economy_records').upsert(payload,{onConflict:'country_code,record_type,period_start'});
+          if(error) throw error;
+          window.__veisEconomyLoaded=false; await loadVEISEconomyRecords(true); showToast(payload.status==='published'?'Country economy record published.':'Country economy record saved as draft.');
+        } catch(error) { console.error('VEIS Economy publish failed:',error); showToast(error.message||'Could not save the economy record. Check the VEIS Economy SQL setup and policies.'); }
+        finally { if(button){button.disabled=false;button.textContent='Save VEIS Economy Record';} }
+      }
+
       function renderSecondaryDestination(route) {
+        if (route === 'economy') {
+          if (!window.__veisEconomyLoaded && !window.__veisEconomyLoading && !window.__veisEconomyError) window.setTimeout(() => loadVEISEconomyRecords(), 0);
+          return renderVEISEconomyView();
+        }
+
         if (!Array.isArray(state.businessPlans)) state.businessPlans = [];
         const adminMode = isUserAdmin();
 
@@ -8105,6 +8282,12 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
         const action = actionTarget.getAttribute('data-action');
 
+        if (action === 'veis-economy-period') {
+          window.__veisEconomyPeriod = actionTarget.getAttribute('data-period') === 'annual' ? 'annual' : 'monthly';
+          renderApp();
+          return;
+        }
+
         if (action === 'refresh-feedback') {
           window.__veisFeedbackLoaded = false;
           window.__veisFeedbackError = '';
@@ -9274,7 +9457,26 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
       });
 
+      document.addEventListener('change', (e) => {
+        if (e.target?.id === 'veisEconomyCountrySearch') {
+          const value = String(e.target.value || '').trim().toLowerCase();
+          const match = VEIS_AFRICAN_COUNTRIES.find(c => c[1].toLowerCase() === value || c[0].toLowerCase() === value);
+          if (match) {
+            window.__veisEconomyCountry = match[0];
+            renderApp();
+          } else {
+            showToast('Please select a country from the African country list.');
+            e.target.value = veisEconomyCountryName(window.__veisEconomyCountry || 'ZA');
+          }
+        }
+      });
+
       document.addEventListener('submit', async (e) => {
+        if (e.target && e.target.id === 'veisEconomyAdminForm') {
+          e.preventDefault();
+          await saveVEISEconomyRecord(e.target);
+          return;
+        }
         if (e.target && e.target.id === 'veisFeedbackForm') {
           e.preventDefault();
           await submitVEISFeedback(e.target);
