@@ -338,6 +338,30 @@
       .veis-post-actions svg { width: 0.95rem !important; height: 0.95rem !important; }
     }
 
+    /* African Business Day pinned announcement: explicit dark-theme contrast */
+    body.dark-mode .veis-african-business-day-pin {
+      background: linear-gradient(120deg, #111C32 0%, #172B4D 55%, #1B3154 100%) !important;
+      border-color: #D6A84B !important;
+      color: #F8FAFC !important;
+      box-shadow: 0 12px 30px rgba(0,0,0,.28) !important;
+    }
+    body.dark-mode .veis-african-business-day-pin h2,
+    body.dark-mode .veis-african-business-day-pin p,
+    body.dark-mode .veis-african-business-day-pin strong {
+      color: #F1F5F9 !important;
+    }
+    body.dark-mode .veis-african-business-day-pin .veis-abd-kicker,
+    body.dark-mode .veis-african-business-day-pin .veis-abd-tagline {
+      color: #F6D78B !important;
+    }
+    body.dark-mode .veis-african-business-day-pin .veis-abd-date {
+      background: #F6D78B !important;
+      color: #14264A !important;
+    }
+    body.dark-mode .veis-african-business-day-pin .veis-abd-footer {
+      border-color: rgba(246,215,139,.35) !important;
+    }
+
     /* Dark Mode Overrides */
     body.dark-mode {
       background-color: #0B1120 !important;
@@ -5376,19 +5400,19 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                 <p class="mt-4 max-w-2xl text-sm sm:text-base leading-relaxed text-slate-200">A living archive of African business pioneers. Their photographs, stories, films and lessons — preserved for the entrepreneurs building tomorrow.</p>
                 <div class="mt-5 flex flex-wrap gap-2">${tabButton('home','Studio Home')}${tabButton('pioneers','Pioneers')}${tabButton('stories','Articles & Stories')}${tabButton('films','Videos & Documentaries')}${tabButton('timeline','Through the Decades')}</div>
               </header>
-              <aside class="relative overflow-hidden rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-[#FFF9E9] via-white to-[#F8F3E7] p-5 sm:p-6 shadow-sm" aria-label="Pinned African Business Day announcement">
+              <aside class="veis-african-business-day-pin relative overflow-hidden rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-[#FFF9E9] via-white to-[#F8F3E7] p-5 sm:p-6 shadow-sm" aria-label="Pinned African Business Day announcement">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <p class="text-[10px] font-black uppercase tracking-[.2em] text-[#8B6417]">📌 Pinned · A VEIS continental initiative</p>
-                  <span class="rounded-full bg-[#14264A] px-3 py-1 text-[10px] font-extrabold tracking-wider text-amber-200">8 NOVEMBER · EVERY YEAR</span>
+                  <p class="veis-abd-kicker text-[10px] font-black uppercase tracking-[.2em] text-[#8B6417]">📌 Pinned · A VEIS continental initiative</p>
+                  <span class="veis-abd-date rounded-full bg-[#14264A] px-3 py-1 text-[10px] font-extrabold tracking-wider text-amber-200">8 NOVEMBER · EVERY YEAR</span>
                 </div>
                 <h2 class="mt-3 text-xl sm:text-2xl font-black tracking-tight text-[#101827]">Let Africa celebrate African Business Day</h2>
                 <p class="mt-3 text-sm sm:text-base leading-relaxed text-slate-700">We are calling on businesses, entrepreneurs, investors, institutions and communities across the African continent to come together every year on <strong>8 November</strong> to celebrate African Business Day.</p>
                 <p class="mt-2 text-sm sm:text-base leading-relaxed text-slate-700">This day is about our shared business heritage: the people who started with an idea, built enterprises, created jobs, served communities, opened markets, developed industries and made it possible for the next generation to dream bigger. Their stories, sacrifices, achievements and lessons are part of Africa’s history and deserve to be remembered, recognised and passed on.</p>
                 <p class="mt-2 text-sm sm:text-base leading-relaxed text-slate-700">Celebrating African business matters because our economic future is shaped not only by natural resources or policy, but by the imagination, courage, work and enterprise of African people. When we recognise those who built before us, we preserve knowledge, inspire new entrepreneurs, encourage investment in African ideas and strengthen connections between businesses across our borders.</p>
                 <p class="mt-2 text-sm sm:text-base leading-relaxed text-slate-700">On this day, let every country, business association, company, entrepreneur and institution celebrate its own business pioneers and today’s builders — and share their stories with the rest of the continent. This is not a celebration belonging to one country or one industry. It is an invitation for all of Africa.</p>
-                <div class="mt-4 border-t border-amber-200 pt-3">
+                <div class="veis-abd-footer mt-4 border-t border-amber-200 pt-3">
                   <p class="text-sm font-black text-[#14264A]">African Business Day — 8 November.</p>
-                  <p class="mt-1 text-xs font-bold tracking-wide text-[#8B6417]">HONOUR OUR HERITAGE. CELEBRATE OUR ENTERPRISE. INSPIRE THE NEXT GENERATION.</p>
+                  <p class="veis-abd-tagline mt-1 text-xs font-bold tracking-wide text-[#8B6417]">HONOUR OUR HERITAGE. CELEBRATE OUR ENTERPRISE. INSPIRE THE NEXT GENERATION.</p>
                 </div>
               </aside>
               <div class="flex flex-wrap items-center justify-between gap-3"><p class="text-sm text-[#64748B]">Honouring those who built before us, across Africa and generations.</p><div class="flex flex-wrap gap-2">${adminMode ? `<button type="button" data-action="publish-business-legend" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-bold text-white">＋ Publish Pioneer Story</button>` : ''}<button type="button" data-action="legend-studio-tab" data-tab="films" class="rounded-xl border border-[#D8B56A] px-4 py-2.5 text-xs font-bold text-[#8B6417]">Explore Films & Media</button></div></div>
