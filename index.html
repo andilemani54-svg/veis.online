@@ -2985,7 +2985,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               ${item.badge ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full ${item.badge === 'V-COINS' ? 'bg-amber-400 text-slate-950' : 'bg-red-500 text-white'} tracking-wide">${item.badge}</span>` : ''}
             </button>
           `;
-        }).join('') + installNavHtml + (settingsItem ? `
+        }).join('') + `<button type="button" data-route="business-legends" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.currentRoute === 'business-legends' ? 'bg-[#2255D6] text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Business Legends</span></button>` + installNavHtml + (settingsItem ? `
           <button type="button" data-route="${settingsItem.route}" class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
             state.currentRoute === settingsItem.route
               ? 'bg-[#2255D6] text-white shadow-sm'
@@ -4714,6 +4714,87 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
       }
 
+      async function loadVEISBusinessLegends(force = false) {
+        if (!supabaseClient) { window.__veisBusinessLegendsError = 'Database connection unavailable. Please refresh.'; return; }
+        if (window.__veisBusinessLegendsLoading || (window.__veisBusinessLegendsLoaded && !force)) return;
+        window.__veisBusinessLegendsLoading = true;
+        window.__veisBusinessLegendsError = '';
+        try {
+          const { data, error } = await supabaseClient
+            .from('veis_business_legends')
+            .select('id,title,person_name,country,industry,era,summary,story,image_url,source_name,source_url,published_at')
+            .order('published_at', { ascending: false });
+          if (error) throw error;
+          state.businessLegends = data || [];
+          window.__veisBusinessLegendsLoaded = true;
+        } catch (error) {
+          console.error('VEIS Business Legends load failed:', error);
+          window.__veisBusinessLegendsError = error.message || 'Could not load African Business Legends.';
+        } finally {
+          window.__veisBusinessLegendsLoading = false;
+          if (state.currentRoute === 'business-legends') renderApp();
+        }
+      }
+
+      function showBusinessLegendForm() {
+        if (!isUserAdmin()) { showToast('Only VEIS Admin can publish Business Legends stories.'); return; }
+        openModal(`
+          <div class="space-y-3">
+            <div><h2 class="text-lg font-extrabold text-[#0F172A]">Publish an African Business Legend</h2><p class="mt-1 text-xs text-[#64748B]">Stories can feature people and enterprises from any African country. Please include a credible source.</p></div>
+            <form id="businessLegendForm" class="space-y-3">
+              <input id="legendTitle" required maxlength="220" placeholder="Story headline" class="w-full rounded-xl border border-slate-200 p-3 text-sm" />
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2"><input id="legendPerson" required placeholder="Person / enterprise" class="w-full rounded-xl border border-slate-200 p-3 text-sm" /><input id="legendCountry" required placeholder="African country" class="w-full rounded-xl border border-slate-200 p-3 text-sm" /></div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2"><input id="legendIndustry" required placeholder="Industry / sector" class="w-full rounded-xl border border-slate-200 p-3 text-sm" /><input id="legendEra" placeholder="Era / years (optional)" class="w-full rounded-xl border border-slate-200 p-3 text-sm" /></div>
+              <textarea id="legendSummary" required maxlength="700" rows="3" placeholder="Short introduction" class="w-full rounded-xl border border-slate-200 p-3 text-sm"></textarea>
+              <textarea id="legendStory" required maxlength="25000" rows="8" placeholder="Full story: origins, milestones, challenges, impact and lessons for entrepreneurs" class="w-full rounded-xl border border-slate-200 p-3 text-sm"></textarea>
+              <input id="legendImage" type="url" placeholder="Image URL (optional)" class="w-full rounded-xl border border-slate-200 p-3 text-sm" />
+              <input id="legendSourceName" required placeholder="Source / publication name" class="w-full rounded-xl border border-slate-200 p-3 text-sm" />
+              <input id="legendSourceUrl" required type="url" placeholder="Source URL" class="w-full rounded-xl border border-slate-200 p-3 text-sm" />
+              <div class="flex justify-end gap-2"><button type="button" data-action="close-modal" class="rounded-xl border px-4 py-2 text-xs font-bold">Cancel</button><button type="submit" class="rounded-xl bg-[#2255D6] px-4 py-2 text-xs font-bold text-white">Publish Story</button></div>
+            </form>
+          </div>`);
+      }
+
+      async function saveBusinessLegendStory() {
+        if (!isUserAdmin() || !supabaseClient || !state.currentUser?.id) { showToast('Admin access and database connection are required.'); return; }
+        const value = id => (document.getElementById(id)?.value || '').trim();
+        const record = {
+          title: value('legendTitle'), person_name: value('legendPerson'), country: value('legendCountry'),
+          industry: value('legendIndustry'), era: value('legendEra') || null,
+          summary: value('legendSummary'), story: value('legendStory'), image_url: value('legendImage') || null,
+          source_name: value('legendSourceName'), source_url: value('legendSourceUrl'), created_by: state.currentUser.id
+        };
+        if (!/^https?:\/\//i.test(record.source_url) || (record.image_url && !/^https?:\/\//i.test(record.image_url))) {
+          showToast('Please enter valid HTTP or HTTPS source and image URLs.'); return;
+        }
+        try {
+          const { error } = await supabaseClient.from('veis_business_legends').insert(record);
+          if (error) throw error;
+          window.__veisBusinessLegendsLoaded = false;
+          await loadVEISBusinessLegends(true);
+          closeModal();
+          showToast('African Business Legend published.');
+        } catch (error) {
+          console.error('VEIS Business Legend publish failed:', error);
+          showToast(error.message || 'Could not publish this story.');
+        }
+      }
+
+      function openBusinessLegendStory(id) {
+        const item = (state.businessLegends || []).find(x => String(x.id) === String(id));
+        if (!item) return;
+        openModal(`
+          <article class="space-y-4">
+            <p class="text-xs font-extrabold uppercase tracking-wider text-[#2255D6]">African Business Legacy · ${escapeHtml(item.country)}</p>
+            ${item.image_url ? `<img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.person_name)}" loading="lazy" class="w-full max-h-72 rounded-xl object-cover" />` : ''}
+            <h2 class="text-2xl font-extrabold text-[#0F172A]">${escapeHtml(item.title)}</h2>
+            <p class="text-sm font-bold text-[#2255D6]">${escapeHtml(item.person_name)} · ${escapeHtml(item.industry)} ${item.era ? '· ' + escapeHtml(item.era) : ''}</p>
+            <p class="text-sm leading-relaxed text-[#475569]">${escapeHtml(item.summary)}</p>
+            <div class="text-sm leading-7 whitespace-pre-line text-[#334155]">${escapeHtml(item.story)}</div>
+            <p class="border-t pt-3 text-xs text-slate-500">Source: <a class="font-bold text-[#2255D6] underline" href="${escapeHtml(item.source_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.source_name)}</a></p>
+          </article>`);
+      }
+
       async function loadVEISBusinessNews(force = false) {
         if (!supabaseClient) {
           window.__veisBusinessNewsError = 'Database connection unavailable. Please refresh.';
@@ -5280,6 +5361,26 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
         if (!Array.isArray(state.businessPlans)) state.businessPlans = [];
         const adminMode = isUserAdmin();
+
+        if (route === 'business-legends') {
+          const items = Array.isArray(state.businessLegends) ? state.businessLegends : [];
+          const loading = !!window.__veisBusinessLegendsLoading;
+          const loadError = window.__veisBusinessLegendsError || '';
+          return `
+            <section class="space-y-5">
+              <header class="rounded-2xl bg-gradient-to-br from-[#0E1731] to-[#243B75] p-6 sm:p-8 text-white">
+                <p class="text-xs font-extrabold uppercase tracking-widest text-amber-300">VEIS Editorial · Across Africa</p>
+                <h1 class="mt-2 text-3xl font-extrabold">Business Legends</h1>
+                <p class="mt-2 max-w-2xl text-sm leading-relaxed text-slate-200">African Business Legacy — stories of the people, enterprises and ideas that shaped Africa’s business and economic journey. Every African country. Every generation.</p>
+                <div class="mt-4 flex flex-wrap gap-2 text-xs"><span class="rounded-full bg-white/10 px-3 py-1.5">Entrepreneurs & founders</span><span class="rounded-full bg-white/10 px-3 py-1.5">Economic pioneers</span><span class="rounded-full bg-white/10 px-3 py-1.5">Women in business</span><span class="rounded-full bg-white/10 px-3 py-1.5">Industrialists & investors</span></div>
+              </header>
+              <div class="flex flex-wrap items-center justify-between gap-3"><p class="text-sm text-[#64748B]">A sourced archive celebrating business builders from all 54 African countries.</p>${adminMode ? `<button type="button" data-action="publish-business-legend" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-bold text-white">＋ Publish Story</button>` : ''}</div>
+              ${loading ? `<div class="rounded-xl border bg-white p-8 text-center text-sm text-slate-500">Loading African stories…</div>` : ''}
+              ${loadError ? `<div class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">${escapeHtml(loadError)} <button data-action="refresh-business-legends" class="ml-2 font-bold underline">Try again</button></div>` : ''}
+              ${!loading && !loadError && items.length ? `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">${items.map(item => `<article class="overflow-hidden rounded-2xl border border-[#E6ECF5] bg-white shadow-sm">${item.image_url && /^https?:\/\//i.test(item.image_url) ? `<img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.person_name)}" loading="lazy" class="w-full aspect-video object-cover" />` : `<div class="w-full aspect-video bg-slate-100 flex items-center justify-center text-5xl">🌍</div>`}<div class="p-4 space-y-2"><p class="text-xs font-extrabold uppercase text-[#2255D6]">${escapeHtml(item.country)} · ${escapeHtml(item.industry)}</p><h2 class="text-lg font-extrabold text-[#0F172A]">${escapeHtml(item.title)}</h2><p class="text-xs font-bold text-slate-500">${escapeHtml(item.person_name)} ${item.era ? '· ' + escapeHtml(item.era) : ''}</p><p class="text-sm leading-relaxed text-slate-600">${escapeHtml(item.summary)}</p><button type="button" data-action="read-business-legend" data-id="${escapeHtml(item.id)}" class="rounded-xl bg-[#2255D6] px-3.5 py-2 text-xs font-bold text-white">Read Story</button></div></article>`).join('')}</div>` : ''}
+              ${!loading && !loadError && !items.length ? `<div class="rounded-2xl border border-dashed bg-white p-9 text-center"><div class="mb-3 text-4xl">📖</div><h2 class="font-bold text-[#0F172A]">The African business archive begins here</h2><p class="mt-2 text-sm text-slate-500">No stories have been published yet. VEIS Admin can begin building this collection with well-sourced stories from across the continent.</p></div>` : ''}
+            </section>`;
+        }
 
         if (route === 'business-library') {
           const items = Array.isArray(state.businessLibraryItems) ? state.businessLibraryItems : [];
@@ -6684,6 +6785,9 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
         if (route === 'news' && !window.__veisBusinessNewsLoaded && !window.__veisBusinessNewsLoading) {
           window.setTimeout(() => loadVEISBusinessNews(), 0);
+        }
+        if (route === 'business-legends' && !window.__veisBusinessLegendsLoaded && !window.__veisBusinessLegendsLoading) {
+          window.setTimeout(() => loadVEISBusinessLegends(), 0);
         }
         if (route === 'group-detail') {
           container.innerHTML = renderVEISGroupDetail();
@@ -8350,6 +8454,14 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           text.classList.toggle('veis-post-text-collapsed', expanded);
           actionTarget.setAttribute('aria-expanded', expanded ? 'false' : 'true');
           actionTarget.textContent = expanded ? 'Show More' : 'Show Less';
+        } else if (action === 'publish-business-legend') {
+          showBusinessLegendForm();
+        } else if (action === 'read-business-legend') {
+          openBusinessLegendStory(actionTarget.getAttribute('data-id'));
+        } else if (action === 'refresh-business-legends') {
+          window.__veisBusinessLegendsLoaded = false;
+          window.__veisBusinessLegendsError = '';
+          await loadVEISBusinessLegends(true);
         } else if (action === 'publish-business-news') {
           showVEISBusinessNewsForm();
         } else if (action === 'refresh-business-news') {
@@ -9528,6 +9640,11 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       });
 
       document.addEventListener('submit', async (e) => {
+        if (e.target && e.target.id === 'businessLegendForm') {
+          e.preventDefault();
+          await saveBusinessLegendStory();
+          return;
+        }
         if (e.target && e.target.id === 'veisEconomyAdminForm') {
           e.preventDefault();
           await saveVEISEconomyRecord(e.target);
