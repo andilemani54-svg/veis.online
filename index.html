@@ -476,6 +476,11 @@
     .veis-chat-wallpaper {background-position:center center !important;}
   }
 </style>
+  <style id="veis-wealth-builders-scenes">
+    @keyframes veisWealthSceneFloat { 0%,100% { transform:translateY(0) scale(1); } 50% { transform:translateY(-5px) scale(1.035); } }
+    .veis-wealth-scene { animation:veisWealthSceneFloat 2.8s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) { .veis-wealth-scene { animation:none !important; } }
+  </style>
   <link rel="manifest" href="/manifest.json" />
 </head>
 <body class="bg-[#F7F9FC] text-[#0F172A] antialiased overflow-x-hidden">
@@ -548,6 +553,71 @@
         }
       } catch (e) {
         supabaseClient = null;
+      }
+
+
+      // VEIS Wealth Builders: load the published lesson catalogue from Supabase.
+      // Lesson content is public; only published rows are exposed by the table's RLS policy.
+      window.__veisWealthLessons = window.__veisWealthLessons || [];
+      window.__veisWealthLessonsLoading = false;
+      window.__veisWealthLessonsLoaded = false;
+      async function loadVEISWealthLessons(force = false) {
+        if (!supabaseClient) {
+          window.__veisWealthLessonsError = 'The VEIS database connection is unavailable.';
+          return [];
+        }
+        if (window.__veisWealthLessonsLoading) return window.__veisWealthLessons;
+        if (window.__veisWealthLessonsLoaded && !force) return window.__veisWealthLessons;
+        window.__veisWealthLessonsLoading = true;
+        try {
+          const { data, error } = await supabaseClient
+            .from('veis_wealth_lessons')
+            .select('id, slug, track, episode_no, title, summary, narration, takeaway, duration_seconds, scene_data, media_kind, media_url, thumbnail_url')
+            .eq('status', 'published')
+            .order('track', { ascending: true })
+            .order('episode_no', { ascending: true });
+          if (error) throw error;
+          window.__veisWealthLessons = Array.isArray(data) ? data : [];
+          window.__veisWealthLessonsLoaded = true;
+          window.__veisWealthLessonsError = '';
+          if (state.currentRoute === 'loan') renderApp();
+          return window.__veisWealthLessons;
+        } catch (error) {
+          console.error('VEIS Wealth Builders lessons could not be loaded:', error);
+          window.__veisWealthLessonsError = error?.message || 'Could not load lessons.';
+          return [];
+        } finally {
+          window.__veisWealthLessonsLoading = false;
+        }
+      }
+
+      function playVEISWealthNarration() {
+        const track = window.__veisWealthTrack || 'entrepreneur';
+        const episodeNo = Number(window.__veisWealthEpisode || 1);
+        const lesson = (window.__veisWealthLessons || []).find(row =>
+          row.track === track && Number(row.episode_no) === episodeNo
+        );
+        if (!lesson?.narration) {
+          showToast('Narration is not available for this lesson yet.');
+          return;
+        }
+        if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+          showToast('Narration playback is not supported by this browser.');
+          return;
+        }
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(lesson.narration);
+        utterance.lang = 'en-ZA';
+        utterance.rate = 0.96;
+        utterance.pitch = 1;
+        utterance.onend = () => {
+          const button = document.querySelector('[data-action="veis-wealth-play"]');
+          if (button) button.textContent = '▶ Play narration';
+        };
+        utterance.onerror = () => showToast('Narration playback could not start. Please try again.');
+        window.speechSynthesis.speak(utterance);
+        const button = document.querySelector('[data-action="veis-wealth-play"]');
+        if (button) button.textContent = '↻ Replay narration';
       }
 
       // LiveKit production configuration: set these public values at deployment time.
@@ -6299,7 +6369,25 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           const wealthTab = window.__veisWealthTab || 'learn';
           const wealthTrack = window.__veisWealthTrack || 'entrepreneur';
           const wealthEpisode = Number(window.__veisWealthEpisode || 1);
-          const episodes = {
+          const databaseLessons = Array.isArray(window.__veisWealthLessons) ? window.__veisWealthLessons : [];
+          const episodesFromDatabase = databaseLessons.reduce((groups, row) => {
+            const track = row.track === 'employee' ? 'employee' : 'entrepreneur';
+            groups[track].push({
+              n: Number(row.episode_no),
+              title: row.title || `Episode ${row.episode_no}`,
+              desc: row.summary || '',
+              lesson: row.takeaway || '',
+              narration: row.narration || '',
+              duration: Number(row.duration_seconds || 0),
+              scenes: Array.isArray(row.scene_data) ? row.scene_data : [],
+              mediaKind: row.media_kind || 'web_animation',
+              mediaUrl: row.media_url || '',
+              thumbnailUrl: row.thumbnail_url || '',
+              status: 'PUBLISHED'
+            });
+            return groups;
+          }, { entrepreneur: [], employee: [] });
+          const fallbackEpisodes = {
             entrepreneur: [
               { n: 1, title: 'The Small Business That Wanted to Grow', desc: 'Follow Thandi as she builds a bakery, understands customer demand and lays the foundation for growth.', lesson: 'Start with customers, sound records and a clear business purpose.', status: 'PILOT' },
               { n: 2, title: 'The Power of Financial Records', desc: 'Discover how sales, expenses, bank statements and cash-flow records help tell the real story of a business.', lesson: 'Know your numbers before approaching a finance provider.', status: 'NEXT' },
@@ -6314,6 +6402,8 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               { n: 4, title: 'Your First Asset', desc: 'Explore realistic ways to save towards assets and invest consistently over time.', lesson: 'Build ownership gradually and avoid promises of quick wealth.', status: 'COMING SOON' }
             ]
           };
+          const hasDatabaseLessons = episodesFromDatabase.entrepreneur.length + episodesFromDatabase.employee.length > 0;
+          const episodes = hasDatabaseLessons ? episodesFromDatabase : fallbackEpisodes;
           const activeList = episodes[wealthTrack];
           const selectedEpisode = activeList.find(ep => ep.n === wealthEpisode) || activeList[0];
           const tabClass = key => `px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition ${wealthTab === key ? 'bg-[#0E1731] text-white shadow-sm' : 'bg-white text-[#475569] border border-[#E6ECF5] hover:bg-slate-50'}`;
@@ -6363,21 +6453,46 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                         <p class="text-[10px] font-extrabold uppercase tracking-[.2em] text-amber-200">VEIS Wealth Builders · Episode ${selectedEpisode.n}</p>
                         <h2 class="mt-2 text-xl sm:text-2xl font-black">${selectedEpisode.title}</h2>
                         <p class="mt-2 text-xs sm:text-sm text-blue-50">${selectedEpisode.desc}</p>
-                        <div class="mt-5 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/20 px-4 py-2 text-[11px] font-bold"><span class="h-2 w-2 rounded-full bg-amber-300"></span> ANIMATED PILOT PREVIEW</div>
+                        <div class="mt-5 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/20 px-4 py-2 text-[11px] font-bold"><span class="h-2 w-2 rounded-full bg-amber-300"></span> ${hasDatabaseLessons ? `LESSON ${selectedEpisode.duration || 48}s` : `ANIMATED PILOT PREVIEW`}</div>
                       </div>
                     </div>
                     <div class="space-y-3 p-4 sm:p-5">
                       <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-extrabold text-amber-800">${selectedEpisode.status}</span>
-                        <span class="text-[10px] font-semibold text-[#64748B]">Animated pilot preview · Full narration and episode production are next</span>
+                        <span class="text-[10px] font-semibold text-[#64748B]">${hasDatabaseLessons ? `Published lesson · ${selectedEpisode.duration || 48}s` : `Preview while the lesson catalogue loads`}</span>
                       </div>
+                      ${selectedEpisode.mediaUrl ? `<video controls playsinline preload="metadata" class="w-full max-h-[420px] rounded-xl bg-black"><source src="${escapeHtml(selectedEpisode.mediaUrl)}"></video>` : ''}
                       <p class="text-sm font-extrabold text-[#0F172A]">What you will learn</p>
-                      <p class="text-sm leading-relaxed text-[#475569]">${selectedEpisode.lesson}</p>
-                      <div class="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs leading-relaxed text-blue-900"><strong>Sponsored message slot:</strong> A clearly labelled short advertisement can play before each published episode. No sponsor is currently connected to this preview.</div>
+                      <p class="text-sm leading-relaxed text-[#475569]">${escapeHtml(selectedEpisode.lesson || selectedEpisode.desc || '')}</p>
+                      ${selectedEpisode.narration ? `
+                        <div class="rounded-xl border border-[#DCE7F8] bg-[#F8FAFF] p-3 space-y-2">
+                          <div class="flex flex-wrap items-center justify-between gap-2">
+                            <strong class="text-xs text-[#0F172A]">Episode narration</strong>
+                            <span class="text-[10px] font-bold text-[#64748B]">${Number(selectedEpisode.duration || 0)} seconds</span>
+                          </div>
+                          <p class="text-xs leading-relaxed text-[#334155]">${escapeHtml(selectedEpisode.narration)}</p>
+                          <button type="button" data-action="veis-wealth-play" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-extrabold text-white">▶ Play narration</button>
+                        </div>
+                      ` : `<p class="text-xs text-[#64748B]">Narration will appear here when the lesson is published.</p>`}
+                      ${Array.isArray(selectedEpisode.scenes) && selectedEpisode.scenes.length ? `
+                        <div class="space-y-2">
+                          <p class="text-xs font-extrabold text-[#0F172A]">Animated lesson scenes</p>
+                          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            ${selectedEpisode.scenes.map((scene, index) => {
+                              const sceneIcons = { salary: '💵', budget: '🧾', save: '🐖', shock: '⚡', buffer: '🛟', protection: '🛡️', business: '🏪', records: '📊', asset: '🏭', property: '🏠', growth: '📈' };
+                              const sceneIcon = sceneIcons[String(scene.visual || '').toLowerCase()] || '🎬';
+                              return `<div class="veis-wealth-scene rounded-xl border border-[#E6ECF5] bg-white p-3 text-center" style="animation-delay:${index * 180}ms"><div class="text-2xl">${sceneIcon}</div><p class="mt-2 text-[11px] font-bold leading-snug text-[#334155]">${escapeHtml(scene.caption || '')}</p></div>`;
+                            }).join('')}
+                          </div>
+                        </div>
+                      ` : ''}
+                      <div class="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs leading-relaxed text-blue-900"><strong>Key takeaway:</strong> ${escapeHtml(selectedEpisode.lesson || 'Learn carefully and apply the lesson to your own circumstances.')}</div>
+                      <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-600"><strong>Sponsored message slot:</strong> Reserved for clearly labelled sponsor messages. No sponsor is currently connected.</div>
                     </div>
                   </div>
                   <aside class="rounded-2xl border border-[#E6ECF5] bg-white p-4 shadow-sm">
                     <div class="flex items-center justify-between gap-2"><h3 class="font-extrabold text-[#0F172A]">Episode guide</h3><span class="text-[10px] font-bold text-[#64748B]">${activeList.length} lessons</span></div>
+                    ${!hasDatabaseLessons ? `<p class="mt-2 text-[10px] text-amber-700">${window.__veisWealthLessonsError ? 'Could not connect to the published lesson catalogue. Showing the temporary preview list.' : 'Connecting to the published lesson catalogue…'}</p>` : ''}
                     <div class="mt-3 space-y-2">
                       ${activeList.map(ep => `<button type="button" data-action="veis-wealth-episode" data-episode="${ep.n}" class="w-full rounded-xl border p-3 text-left transition ${ep.n === selectedEpisode.n ? 'border-[#2255D6] bg-[#EFF6FF]' : 'border-[#E6ECF5] bg-white hover:bg-slate-50'}"><span class="flex items-center justify-between gap-2"><span class="text-[10px] font-extrabold uppercase tracking-wide text-[#2255D6]">Episode ${ep.n}</span><span class="text-[9px] font-extrabold text-[#64748B]">${ep.status}</span></span><span class="mt-1 block text-xs font-extrabold text-[#0F172A]">${ep.title}</span><span class="mt-1 block text-[11px] leading-relaxed text-[#64748B]">${ep.desc}</span></button>`).join('')}
                     </div>
@@ -8578,13 +8693,18 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           renderApp();
           return;
         } else if (action === 'veis-wealth-track') {
+          if ('speechSynthesis' in window) window.speechSynthesis.cancel();
           window.__veisWealthTrack = actionTarget.getAttribute('data-track') === 'employee' ? 'employee' : 'entrepreneur';
           window.__veisWealthEpisode = 1;
           renderApp();
           return;
         } else if (action === 'veis-wealth-episode') {
+          if ('speechSynthesis' in window) window.speechSynthesis.cancel();
           window.__veisWealthEpisode = Math.max(1, Number(actionTarget.getAttribute('data-episode')) || 1);
           renderApp();
+          return;
+        } else if (action === 'veis-wealth-play') {
+          playVEISWealthNarration();
           return;
         } else if (action === 'veis-calculate-loan') {
           const amount = Math.max(0, Number(document.getElementById('veisLoanCalcAmount')?.value || 0));
@@ -11211,6 +11331,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           else if (deepLink.startsWith('#post-')) { state.routeParam = deepLink.slice(6); }
           syncCelebrationNotifications();
           renderApp();
+          loadVEISWealthLessons();
           syncWithSupabase();
         } catch (err) {
           console.error('VEIS boot error:', err);
