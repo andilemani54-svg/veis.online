@@ -2957,7 +2957,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         { route: 'capital', label: 'Capital Raise', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/></svg>` },
         { route: 'mentorship', label: 'Mentorship', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 14l9-5-9-5-9 5 9 5zm0 0l6.16-3.422a12.083 12.083 0 0 1 .665 6.479A11.952 11.952 0 0 0 12 20.055a11.952 11.952 0 0 0-6.824-2.998 12.078 12.078 0 0 1 .665-6.479L12 14z"/></svg>` },
         { route: 'groups', label: 'Groups', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 0 0-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 0 1 5.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 0 1 9.288 0M15 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg>` },
-        { route: 'loan', label: 'Business Loan', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg>` },
+        { route: 'loan', label: 'Business Loans', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></svg>` },
         { route: 'settings', label: 'Settings', icon: `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>` }
       ];
 
@@ -6296,27 +6296,122 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         }
 
         if (route === 'loan') {
+          const wealthTab = window.__veisWealthTab || 'learn';
+          const wealthTrack = window.__veisWealthTrack || 'entrepreneur';
+          const wealthEpisode = Number(window.__veisWealthEpisode || 1);
+          const episodes = {
+            entrepreneur: [
+              { n: 1, title: 'The Small Business That Wanted to Grow', desc: 'Follow Thandi as she builds a bakery, understands customer demand and lays the foundation for growth.', lesson: 'Start with customers, sound records and a clear business purpose.', status: 'PILOT' },
+              { n: 2, title: 'The Power of Financial Records', desc: 'Discover how sales, expenses, bank statements and cash-flow records help tell the real story of a business.', lesson: 'Know your numbers before approaching a finance provider.', status: 'NEXT' },
+              { n: 3, title: 'Don’t Borrow Just Because You Can', desc: 'Learn to test an opportunity, calculate the full cost and decide whether borrowing is affordable.', lesson: 'Borrow for a productive purpose—not simply because credit is available.', status: 'UP NEXT' },
+              { n: 4, title: 'Choose Your First Productive Asset', desc: 'Compare equipment, machinery, vehicles, technology and property by the value they can create.', lesson: 'Choose assets because they solve a real business need.', status: 'COMING SOON' },
+              { n: 5, title: 'Make the Asset Pay Its Way', desc: 'Understand capacity, extra operating costs, repayment buffers and the difference between sales and profit.', lesson: 'Measure the asset’s contribution after all costs.', status: 'COMING SOON' }
+            ],
+            employee: [
+              { n: 1, title: 'Your Salary Is a Starting Point', desc: 'Learn how to organise a salary, understand spending and create room for saving.', lesson: 'Give every part of your income a purpose.', status: 'COMING SOON' },
+              { n: 2, title: 'Build Your Financial Safety Net', desc: 'Understand emergency savings and how a buffer can protect your longer-term plans.', lesson: 'Prepare for unexpected costs before taking bigger risks.', status: 'COMING SOON' },
+              { n: 3, title: 'Good Debt, Dangerous Debt', desc: 'Explore the difference between productive borrowing and debt that weakens financial security.', lesson: 'Understand the full cost and purpose of every debt.', status: 'COMING SOON' },
+              { n: 4, title: 'Your First Asset', desc: 'Explore realistic ways to save towards assets and invest consistently over time.', lesson: 'Build ownership gradually and avoid promises of quick wealth.', status: 'COMING SOON' }
+            ]
+          };
+          const activeList = episodes[wealthTrack];
+          const selectedEpisode = activeList.find(ep => ep.n === wealthEpisode) || activeList[0];
+          const tabClass = key => `px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition ${wealthTab === key ? 'bg-[#0E1731] text-white shadow-sm' : 'bg-white text-[#475569] border border-[#E6ECF5] hover:bg-slate-50'}`;
+          const trackClass = key => `flex-1 min-w-0 rounded-xl px-3 py-3 text-left border transition ${wealthTrack === key ? 'border-[#2255D6] bg-[#EFF6FF]' : 'border-[#E6ECF5] bg-white hover:border-slate-300'}`;
           return `
-            <div class="space-y-5">
-              <div class="flex flex-wrap items-center justify-between gap-3"><div>
-                <h1 class="text-2xl font-extrabold text-[#0F172A]">Business Loans</h1>
-                <p class="text-sm text-[#64748B]">Business financing options published by VEIS Admin.</p>
-              </div>${adminMode ? `<button type="button" data-action="open-publish-loan" class="px-4 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold">+ Add Business Loan</button>` : ''}</div>
-              <div class="veis-desktop-grid-2 grid grid-cols-1 md:grid-cols-2 gap-4">${(state.businessLoans || []).map(l => `<div class="bg-white rounded-2xl border border-[#E6ECF5] p-5 shadow-xs"><div class="flex justify-between gap-2"><span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded-full">${escapeHtml(l.type || 'Business Loan')}</span>${adminMode ? `<button data-action="delete-loan" data-id="${escapeHtml(l.id)}" class="text-[11px] font-bold text-rose-600">Delete</button>` : ''}</div><h2 class="font-extrabold mt-3">${escapeHtml(l.title)}</h2><p class="text-xs text-[#2255D6] mt-1">${escapeHtml(l.provider)} • ${escapeHtml(l.amount)}</p><p class="text-xs text-[#475569] mt-3">${escapeHtml(l.description)}</p></div>`).join('') || `<div class="bg-white rounded-2xl border border-[#E6ECF5] p-5 text-sm text-[#64748B]">No business loan listings have been added yet.</div>`}</div>
-              <div class="max-w-2xl bg-white rounded-2xl border border-[#E6ECF5] p-6 shadow-xs space-y-4">
-                <h2 class="text-base font-extrabold text-[#0F172A]">Quick Working Capital Estimator</h2>
-                <div>
-                  <label class="block text-xs font-semibold text-[#475569] mb-1">Requested Facility Amount (ZAR)</label>
-                  <input id="loanAmountInput" type="number" value="250000" min="20000" max="5000000" step="10000" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm font-bold" />
+            <section class="space-y-5 min-w-0">
+              <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0E1731] via-[#172B55] to-[#2255D6] p-5 sm:p-7 text-white shadow-lg">
+                <div class="absolute -right-12 -top-12 h-48 w-48 rounded-full bg-white/5"></div>
+                <div class="relative max-w-3xl">
+                  <p class="text-[10px] sm:text-xs font-extrabold tracking-[.2em] uppercase text-amber-300">VEIS Financial Education Series</p>
+                  <h1 class="mt-2 text-2xl sm:text-4xl font-black tracking-tight">VEIS Wealth Builders</h1>
+                  <p class="mt-2 max-w-2xl text-sm sm:text-base text-blue-100 leading-relaxed">Learn how to make sound financial decisions, acquire productive assets and build wealth over time—whether you earn a salary or run a business.</p>
+                  <div class="mt-5 flex flex-wrap gap-2 text-[11px] font-bold">
+                    <span class="rounded-full bg-white/10 px-3 py-1.5">Animated stories</span>
+                    <span class="rounded-full bg-white/10 px-3 py-1.5">Audio-led learning</span>
+                    <span class="rounded-full bg-white/10 px-3 py-1.5">Practical tools</span>
+                  </div>
                 </div>
-                <button type="button" data-action="apply-opportunity" data-title="Working Capital Business Loan Inquiry" class="px-5 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold">
-                  Submit Pre-Qualification Inquiry
-                </button>
               </div>
-            </div>
+
+              <div class="flex flex-wrap gap-2" role="tablist" aria-label="Business Loans sections">
+                <button type="button" data-action="veis-wealth-tab" data-tab="learn" class="${tabClass('learn')}">Learn</button>
+                <button type="button" data-action="veis-wealth-tab" data-tab="calculate" class="${tabClass('calculate')}">Calculate</button>
+                <button type="button" data-action="veis-wealth-tab" data-tab="finance" class="${tabClass('finance')}">Financial Institutions</button>
+              </div>
+
+              ${wealthTab === 'learn' ? `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button type="button" data-action="veis-wealth-track" data-track="entrepreneur" class="${trackClass('entrepreneur')}">
+                    <span class="text-2xl">🏪</span><span class="mt-2 block text-sm font-extrabold text-[#0F172A]">Entrepreneur's Journey</span>
+                    <span class="mt-1 block text-xs leading-relaxed text-[#64748B]">Build a business, strengthen cash flow, acquire productive assets and grow.</span>
+                  </button>
+                  <button type="button" data-action="veis-wealth-track" data-track="employee" class="${trackClass('employee')}">
+                    <span class="text-2xl">💼</span><span class="mt-2 block text-sm font-extrabold text-[#0F172A]">Employee's Journey</span>
+                    <span class="mt-1 block text-xs leading-relaxed text-[#64748B]">Manage a salary, save, invest, acquire assets and build additional income.</span>
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,.85fr)] gap-4 items-start">
+                  <div class="overflow-hidden rounded-2xl border border-[#E6ECF5] bg-white shadow-sm">
+                    <div class="relative flex min-h-[230px] sm:min-h-[320px] items-center justify-center overflow-hidden bg-gradient-to-br from-[#101B35] via-[#203B6B] to-[#D58B36] p-6 text-center">
+                      <div class="absolute inset-0 opacity-20" style="background-image:radial-gradient(circle at 20% 20%,#fff 0 2px,transparent 3px),radial-gradient(circle at 80% 70%,#fff 0 2px,transparent 3px);background-size:42px 42px"></div>
+                      <div class="relative max-w-lg text-white">
+                        <div class="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-2xl border border-white/25 bg-white/10 text-4xl">🎬</div>
+                        <p class="text-[10px] font-extrabold uppercase tracking-[.2em] text-amber-200">VEIS Wealth Builders · Episode ${selectedEpisode.n}</p>
+                        <h2 class="mt-2 text-xl sm:text-2xl font-black">${selectedEpisode.title}</h2>
+                        <p class="mt-2 text-xs sm:text-sm text-blue-50">${selectedEpisode.desc}</p>
+                        <div class="mt-5 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/20 px-4 py-2 text-[11px] font-bold"><span class="h-2 w-2 rounded-full bg-amber-300"></span> Animation pilot workspace</div>
+                      </div>
+                    </div>
+                    <div class="space-y-3 p-4 sm:p-5">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-extrabold text-amber-800">${selectedEpisode.status}</span>
+                        <span class="text-[10px] font-semibold text-[#64748B]">Video and narration will appear here when produced</span>
+                      </div>
+                      <p class="text-sm font-extrabold text-[#0F172A]">What you will learn</p>
+                      <p class="text-sm leading-relaxed text-[#475569]">${selectedEpisode.lesson}</p>
+                      <div class="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs leading-relaxed text-blue-900"><strong>Sponsored message slot:</strong> A clearly labelled short advertisement can play before each published episode. No sponsor is currently connected to this preview.</div>
+                    </div>
+                  </div>
+                  <aside class="rounded-2xl border border-[#E6ECF5] bg-white p-4 shadow-sm">
+                    <div class="flex items-center justify-between gap-2"><h3 class="font-extrabold text-[#0F172A]">Episode guide</h3><span class="text-[10px] font-bold text-[#64748B]">${activeList.length} lessons</span></div>
+                    <div class="mt-3 space-y-2">
+                      ${activeList.map(ep => `<button type="button" data-action="veis-wealth-episode" data-episode="${ep.n}" class="w-full rounded-xl border p-3 text-left transition ${ep.n === selectedEpisode.n ? 'border-[#2255D6] bg-[#EFF6FF]' : 'border-[#E6ECF5] bg-white hover:bg-slate-50'}"><span class="flex items-center justify-between gap-2"><span class="text-[10px] font-extrabold uppercase tracking-wide text-[#2255D6]">Episode ${ep.n}</span><span class="text-[9px] font-extrabold text-[#64748B]">${ep.status}</span></span><span class="mt-1 block text-xs font-extrabold text-[#0F172A]">${ep.title}</span><span class="mt-1 block text-[11px] leading-relaxed text-[#64748B]">${ep.desc}</span></button>`).join('')}
+                    </div>
+                  </aside>
+                </div>
+              ` : ''}
+              ${wealthTab === 'calculate' ? `
+                <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  <div class="rounded-2xl border border-[#E6ECF5] bg-white p-5 shadow-sm space-y-3">
+                    <div><p class="text-xs font-extrabold uppercase tracking-wide text-[#2255D6]">Borrowing tool</p><h2 class="mt-1 text-lg font-extrabold text-[#0F172A]">Loan Repayment Calculator</h2><p class="mt-1 text-xs text-[#64748B]">Illustrative estimate only. Actual lender fees, rates and terms may differ.</p></div>
+                    <label class="block text-xs font-bold text-[#475569]">Loan amount (R)<input id="veisLoanCalcAmount" type="number" min="1" value="60000" class="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm font-bold text-[#0F172A]"></label>
+                    <div class="grid grid-cols-2 gap-3">
+                      <label class="block text-xs font-bold text-[#475569]">Annual interest (%)<input id="veisLoanCalcRate" type="number" min="0" max="100" step="0.1" value="15" class="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm text-[#0F172A]"></label>
+                      <label class="block text-xs font-bold text-[#475569]">Term (months)<input id="veisLoanCalcTerm" type="number" min="1" max="360" value="36" class="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm text-[#0F172A]"></label>
+                    </div>
+                    <button type="button" data-action="veis-calculate-loan" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-extrabold text-white">Calculate Repayment</button>
+                    <div id="veisLoanCalcResult" class="rounded-xl bg-[#F8FAFC] p-4 text-sm text-[#334155]" aria-live="polite">Enter your figures and calculate an illustrative repayment.</div>
+                  </div>
+                  <div class="rounded-2xl border border-[#E6ECF5] bg-white p-5 shadow-sm">
+                    <h2 class="text-lg font-extrabold text-[#0F172A]">More VEIS calculators</h2>
+                    <div class="mt-3 space-y-3 text-sm">
+                      <div class="rounded-xl bg-[#F8FAFC] p-3"><strong class="text-[#0F172A]">Business Cash Flow</strong><p class="mt-1 text-xs text-[#64748B]">Compare money coming in with operating costs and obligations.</p></div>
+                      <div class="rounded-xl bg-[#F8FAFC] p-3"><strong class="text-[#0F172A]">Asset Finance</strong><p class="mt-1 text-xs text-[#64748B]">Explore deposits, financed amounts, terms and estimated repayments.</p></div>
+                      <div class="rounded-xl bg-[#F8FAFC] p-3"><strong class="text-[#0F172A]">Investment Return</strong><p class="mt-1 text-xs text-[#64748B]">Estimate whether an asset may create value after its costs.</p></div>
+                    </div>
+                  </div>
+                </div>
+              ` : ''}
+              ${wealthTab === 'finance' ? `
+                <div class="flex flex-wrap items-center justify-between gap-3"><div><h2 class="text-lg font-extrabold text-[#0F172A]">Business Financing Options</h2><p class="text-sm text-[#64748B]">Explore listings published by VEIS Admin. Always confirm terms directly with the provider.</p></div>${adminMode ? `<button type="button" data-action="open-publish-loan" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-bold text-white">+ Add Business Loan</button>` : ''}</div>
+                <div class="veis-desktop-grid-2 grid grid-cols-1 md:grid-cols-2 gap-4">${(state.businessLoans || []).map(l => `<div class="rounded-2xl border border-[#E6ECF5] bg-white p-5 shadow-sm"><div class="flex justify-between gap-2"><span class="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700">${escapeHtml(l.type || 'Business Loan')}</span>${adminMode ? `<button data-action="delete-loan" data-id="${escapeHtml(l.id)}" class="text-[11px] font-bold text-rose-600">Delete</button>` : ''}</div><h3 class="mt-3 font-extrabold text-[#0F172A]">${escapeHtml(l.title)}</h3><p class="mt-1 text-xs text-[#2255D6]">${escapeHtml(l.provider)} • ${escapeHtml(l.amount)}</p><p class="mt-3 text-xs leading-relaxed text-[#475569]">${escapeHtml(l.description)}</p></div>`).join('') || `<div class="rounded-2xl border border-[#E6ECF5] bg-white p-5 text-sm text-[#64748B]">No business loan listings have been added yet.</div>`}</div>
+                <div class="max-w-2xl rounded-2xl border border-[#E6ECF5] bg-white p-5 shadow-sm space-y-3"><h3 class="font-extrabold text-[#0F172A]">Quick Working Capital Inquiry</h3><label class="block text-xs font-semibold text-[#475569]">Requested facility amount (ZAR)<input id="loanAmountInput" type="number" value="250000" min="20000" max="5000000" step="10000" class="mt-1 w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm font-bold"></label><button type="button" data-action="apply-opportunity" data-title="Working Capital Business Loan Inquiry" class="rounded-xl bg-[#2255D6] px-5 py-2.5 text-xs font-bold text-white">Submit Pre-Qualification Inquiry</button></div>
+              ` : ''}
+            </section>
           `;
         }
-
         if (route === 'opportunities') {
           return `
             <div class="space-y-5">
@@ -8475,6 +8570,32 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         if (!actionTarget) return;
 
         const action = actionTarget.getAttribute('data-action');
+
+        if (action === 'veis-wealth-tab') {
+          window.__veisWealthTab = actionTarget.getAttribute('data-tab') || 'learn';
+          renderApp();
+          return;
+        } else if (action === 'veis-wealth-track') {
+          window.__veisWealthTrack = actionTarget.getAttribute('data-track') === 'employee' ? 'employee' : 'entrepreneur';
+          window.__veisWealthEpisode = 1;
+          renderApp();
+          return;
+        } else if (action === 'veis-wealth-episode') {
+          window.__veisWealthEpisode = Math.max(1, Number(actionTarget.getAttribute('data-episode')) || 1);
+          renderApp();
+          return;
+        } else if (action === 'veis-calculate-loan') {
+          const amount = Math.max(0, Number(document.getElementById('veisLoanCalcAmount')?.value || 0));
+          const annualRate = Math.max(0, Number(document.getElementById('veisLoanCalcRate')?.value || 0));
+          const months = Math.max(1, Math.min(360, Number(document.getElementById('veisLoanCalcTerm')?.value || 1)));
+          const monthlyRate = annualRate / 1200;
+          const payment = monthlyRate === 0 ? amount / months : amount * monthlyRate / (1 - Math.pow(1 + monthlyRate, -months));
+          const total = payment * months;
+          const money = value => 'R ' + value.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          const result = document.getElementById('veisLoanCalcResult');
+          if (result) result.innerHTML = `<div class="text-xs font-bold text-[#64748B]">ILLUSTRATIVE ESTIMATE</div><div class="mt-1 text-2xl font-black text-[#0F172A]">${money(payment)} <span class="text-xs font-semibold text-[#64748B]">per month</span></div><div class="mt-2 grid grid-cols-2 gap-2 text-xs"><div class="rounded-lg bg-white p-2"><span class="text-[#64748B]">Total repayments</span><strong class="mt-1 block text-[#0F172A]">${money(total)}</strong></div><div class="rounded-lg bg-white p-2"><span class="text-[#64748B]">Estimated interest</span><strong class="mt-1 block text-[#0F172A]">${money(Math.max(0, total - amount))}</strong></div></div><p class="mt-2 text-[10px] leading-relaxed text-[#64748B]">Excludes initiation fees, monthly service fees, insurance and other lender charges. This is not a loan offer or affordability approval.</p>`;
+          return;
+        }
 
         if (action === 'veis-economy-period') {
           window.__veisEconomyPeriod = actionTarget.getAttribute('data-period') === 'annual' ? 'annual' : 'monthly';
