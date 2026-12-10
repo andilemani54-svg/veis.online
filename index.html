@@ -572,7 +572,7 @@
         try {
           const { data, error } = await supabaseClient
             .from('veis_wealth_lessons')
-            .select('id, slug, track, episode_no, title, summary, narration, takeaway, duration_seconds, scene_data, media_kind, media_url, thumbnail_url')
+            .select('id, slug, track, episode_no, title, summary, narration, takeaway, duration_seconds, scene_data, media_kind, media_url, thumbnail_url, audio_path, play_count')
             .eq('status', 'published')
             .order('track', { ascending: true })
             .order('episode_no', { ascending: true });
@@ -602,54 +602,148 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         return set[String(Number(episode || 1))] || set['1'];
       }
 
-      function playVEISWealthNarration() {
+      // VEIS Wealth Builders uses saved ElevenLabs MP3 recordings, not the
+      // device's browser-native speech synthesis engine.
+      const VEIS_WEALTH_AUDIO_ENDPOINT = `${SUPABASE_URL}/functions/v1/veis-wealth-audio`;
+      window.__veisWealthAudio = window.__veisWealthAudio || null;
+
+      function stopVEISWealthAudio() {
+        const audio = window.__veisWealthAudio;
+        if (!audio) return;
+        try {
+          audio.pause();
+          audio.onended = null;
+          audio.onerror = null;
+          audio.removeAttribute('src');
+          audio.load();
+        } catch (error) {
+          console.warn('Could not stop the previous VEIS lesson audio:', error);
+        }
+        const button = document.querySelector('[data-action="veis-wealth-play"]');
+        if (button) button.textContent = '▶ Play narration';
+      }
+
+      async function callVEISWealthAudio(action, lessonId, extra = {}) {
+        if (!supabaseClient) throw new Error('The VEIS account service is unavailable. Please refresh and sign in again.');
+        const { data: authData, error: authError } = await supabaseClient.auth.getSession();
+        const session = authData?.session;
+        if (authError || !session?.access_token) {
+          throw new Error('Please sign in to your VEIS account before playing this lesson.');
+        }
+
+        const response = await fetch(VEIS_WEALTH_AUDIO_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+            'apikey': SUPABASE_ANON_KEY,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ action, lesson_id: lessonId, ...extra })
+        });
+
+        let result = {};
+        try { result = await response.json(); } catch (error) {}
+        if (!response.ok) {
+          const message = result?.error || `Lesson audio service returned an error (${response.status}).`;
+          if (result?.needs_secrets) {
+            throw new Error('Natural voice generation is ready, but the ElevenLabs API key and voice ID still need to be added to Supabase Edge Function secrets.');
+          }
+          throw new Error(message);
+        }
+        return result;
+      }
+
+      async function recordVEISWealthPlay(lesson) {
+        try {
+          const playbackId = (window.crypto && typeof window.crypto.randomUUID === 'function')
+            ? window.crypto.randomUUID()
+            : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+                const r = Math.random() * 16 | 0;
+                return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+              });
+          const result = await callVEISWealthAudio('play', lesson.id, { playback_id: playbackId });
+          const count = Number(result.play_count);
+          if (Number.isFinite(count)) {
+            lesson.play_count = count;
+            const cached = (window.__veisWealthLessons || []).find(row => row.id === lesson.id);
+            if (cached) cached.play_count = count;
+            document.querySelectorAll('[data-veis-wealth-play-count]').forEach(el => {
+              el.textContent = `${count.toLocaleString('en-ZA')} plays`;
+            });
+          }
+        } catch (error) {
+          // Playback must continue even if analytics cannot be recorded.
+          console.warn('VEIS lesson playback could not be recorded:', error);
+        }
+      }
+
+      async function playVEISWealthNarration() {
         const track = window.__veisWealthTrack || 'entrepreneur';
         const episodeNo = Number(window.__veisWealthEpisode || 1);
         const lesson = (window.__veisWealthLessons || []).find(row =>
           row.track === track && Number(row.episode_no) === episodeNo
         );
-        if (!lesson?.narration) {
-          showToast('Narration is not available for this lesson yet.');
+
+        if (!lesson?.id) {
+          showToast('This lesson is not available in the published lesson catalogue yet.');
           return;
         }
-        if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-          showToast('Narration playback is not supported by this browser.');
-          return;
-        }
-        const synth = window.speechSynthesis;
-        synth.cancel();
-        const voice = getVEISNaturalNarratorVoice();
-        // Short sentence-sized phrases create more natural pauses than one long robotic block.
-        const phrases = String(lesson.narration).replace(/\s+/g, ' ').match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [lesson.narration];
-        let index = 0;
+
         const button = document.querySelector('[data-action="veis-wealth-play"]');
-        if (button) button.textContent = '▶ Playing narration…';
-        const speakNext = () => {
-          if (index >= phrases.length) {
-            if (button) button.textContent = '▶ Play narration';
-            return;
+        stopVEISWealthAudio();
+
+        try {
+          let audioUrl = '';
+          if (lesson.audio_path) {
+            const { data } = supabaseClient.storage.from('veis-wealth-audio').getPublicUrl(lesson.audio_path);
+            audioUrl = data?.publicUrl || '';
+          } else {
+            if (!isUserAdmin()) {
+              showToast('The natural voice recording for this lesson is being prepared. Please check back soon.');
+              return;
+            }
+            if (!lesson.narration) {
+              showToast('This lesson does not have narration text to record yet.');
+              return;
+            }
+            if (button) button.textContent = 'Preparing natural voice…';
+            showToast('Preparing the natural voice recording for this lesson…');
+            const generated = await callVEISWealthAudio('generate', lesson.id);
+            audioUrl = generated?.audio_url || '';
+            if (generated?.audio_path) lesson.audio_path = generated.audio_path;
+            lesson.voice_provider = 'elevenlabs';
+            if (!audioUrl && lesson.audio_path) {
+              const { data } = supabaseClient.storage.from('veis-wealth-audio').getPublicUrl(lesson.audio_path);
+              audioUrl = data?.publicUrl || '';
+            }
           }
-          const phrase = phrases[index++].trim();
-          if (!phrase) { speakNext(); return; }
-          const utterance = new SpeechSynthesisUtterance(phrase);
-          utterance.lang = voice?.lang || 'en-ZA';
-          if (voice) utterance.voice = voice;
-          utterance.rate = 0.91;
-          utterance.pitch = 1.02;
-          utterance.volume = 1;
-          utterance.onend = () => window.setTimeout(speakNext, 180);
-          utterance.onerror = () => {
+
+          if (!audioUrl) throw new Error('The saved audio URL is unavailable. Please try again.');
+          const audio = window.__veisWealthAudio || new Audio();
+          window.__veisWealthAudio = audio;
+          audio.preload = 'auto';
+          audio.src = audioUrl;
+          audio.onended = () => {
             if (button) button.textContent = '▶ Play narration';
-            showToast('Narration playback could not start. Please try again.');
           };
-          synth.speak(utterance);
-        };
-        // Some mobile browsers populate their voice list shortly after page load.
-        if (!voice && synth.getVoices().length === 0) {
-          synth.onvoiceschanged = () => { synth.onvoiceschanged = null; speakNext(); };
-          window.setTimeout(() => { if (index === 0) speakNext(); }, 700);
-        } else {
-          speakNext();
+          audio.onerror = () => {
+            if (button) button.textContent = '▶ Play narration';
+            showToast('The lesson recording could not be loaded. Please try again.');
+          };
+
+          if (button) button.textContent = '▶ Starting narration…';
+          await audio.play();
+
+          if (button) button.textContent = '▶ Playing narration…';
+          // Count a play only after the browser confirms that audio playback started.
+          void recordVEISWealthPlay(lesson);
+        } catch (error) {
+          if (button) button.textContent = '▶ Play narration';
+          console.error('VEIS Wealth Builders audio playback failed:', error);
+          const message = error?.name === 'NotAllowedError'
+            ? 'The recording is ready. Please press Play narration once more to start the audio.'
+            : (error?.message || 'Narration playback could not start. Please try again.');
+          showToast(message);
         }
       }
 
@@ -6434,6 +6528,9 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               desc: row.summary || '',
               lesson: row.takeaway || '',
               narration: row.narration || '',
+              lessonId: row.id || '',
+              audioPath: row.audio_path || '',
+              playCount: Number(row.play_count || 0),
               duration: Number(row.duration_seconds || 0),
               scenes: Array.isArray(row.scene_data) ? row.scene_data : [],
               mediaKind: row.media_kind || 'web_animation',
@@ -6538,7 +6635,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                     </div>
                     <div class="p-3 sm:p-4">
                       <div class="flex items-center justify-between gap-2 text-[11px] font-bold text-[#64748B]">
-                        <span>Lesson navigation</span><span>${selectedEpisode.n} of ${activeList.length}</span>
+                        <span>Lesson navigation</span><span class="flex items-center gap-2"><span data-veis-wealth-play-count>${Number(selectedEpisode.playCount || 0).toLocaleString('en-ZA')} plays</span><span>${selectedEpisode.n} of ${activeList.length}</span></span>
                       </div>
                       <div class="mt-3 grid grid-cols-2 gap-2">
                         <button type="button" data-action="veis-wealth-previous" ${selectedEpisode.n <= 1 ? 'disabled' : ''} class="rounded-xl border border-[#CBD5E1] px-4 py-3 text-xs font-extrabold text-[#334155] disabled:opacity-40">← Previous</button>
@@ -9047,14 +9144,14 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           renderApp();
           return;
         } else if (action === 'veis-wealth-track') {
-          if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+          stopVEISWealthAudio();
           window.__veisWealthTrack = actionTarget.getAttribute('data-track') === 'employee' ? 'employee' : 'entrepreneur';
           window.__veisWealthEpisode = 1;
           window.__veisWealthGateApproved[veisWealthGateKey(window.__veisWealthTrack, 1)] = false;
           renderApp();
           return;
         } else if (action === 'veis-wealth-episode') {
-          if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+          stopVEISWealthAudio();
           window.__veisWealthEpisode = Math.max(1, Number(actionTarget.getAttribute('data-episode')) || 1);
           window.__veisWealthGateApproved[veisWealthGateKey(window.__veisWealthTrack || 'entrepreneur', window.__veisWealthEpisode)] = false;
           renderApp();
@@ -9064,7 +9161,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           renderApp();
           return;
         } else if (action === 'veis-wealth-previous' || action === 'veis-wealth-next') {
-          if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+          stopVEISWealthAudio();
           const currentTrack = window.__veisWealthTrack || 'entrepreneur';
           const list = (window.__veisWealthLessons || []).filter(row => (row.track === 'employee' ? 'employee' : 'entrepreneur') === currentTrack);
           const current = Number(window.__veisWealthEpisode || 1);
