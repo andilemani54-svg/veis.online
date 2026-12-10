@@ -3988,8 +3988,6 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
               ${renderQuickAccessCards(true)}
 
-              ${isLoggedIn ? renderVEISMissionRecommendations() : ''}
-
               <section>
                 <div class="flex items-center justify-between mb-3.5">
                   <h2 class="text-lg font-extrabold text-[#0F172A]">Community Feed</h2>
@@ -7104,6 +7102,10 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       }
 
       function closeModal() {
+        if (window.__veisDiscoveryPopupTimer) {
+          clearTimeout(window.__veisDiscoveryPopupTimer);
+          window.__veisDiscoveryPopupTimer = null;
+        }
         const overlay = document.getElementById('modalOverlay');
         if (!overlay) return;
         overlay.classList.add('hidden');
@@ -7283,7 +7285,10 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           const result = await supabaseClient.rpc('veis_get_personalized_recommendations', { p_limit: 6 });
           if (result.error) throw result.error;
           window.__veisRecommendations = result.data || null;
-          if (state.currentRoute === 'home') renderApp();
+          if (state.currentRoute === 'home') {
+            renderApp();
+            maybeShowVEISDiscoveryPopup();
+          }
           return window.__veisRecommendations;
         } catch (error) {
           console.warn('VEIS personalized recommendations unavailable:', error);
@@ -7317,6 +7322,54 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           (wisdom.length ? '<div class="mt-3"><div class="flex items-center justify-between mb-2"><div class="text-xs font-extrabold text-[#334155]">Business knowledge for you</div><button type="button" data-route="wisdom" class="text-[11px] font-bold text-[#2255D6]">Explore knowledge</button></div>' +
             wisdom.map(function(item) { return '<button type="button" data-route="wisdom" class="block w-full text-left p-2.5 mb-1 rounded-lg bg-[#F8FAFC] text-xs font-semibold text-[#334155]">' + escapeHtml(item.title || 'Business knowledge') + '</button>'; }).join('') + '</div>' : '') +
           '</section>';
+      }
+
+      // Discovery suggestions are shown once per home-feed visit/refresh.
+      // They dismiss automatically after 30 seconds, or immediately when a
+      // member chooses a recommendation/action.
+      window.__veisDiscoveryPopupPending = false;
+      window.__veisDiscoveryPopupTimer = null;
+
+      function maybeShowVEISDiscoveryPopup() {
+        if (!window.__veisDiscoveryPopupPending || state.currentRoute !== 'home' || !state.currentUser) return;
+        if (!state.currentUser.onboardingCompletedAt || !window.__veisRecommendations) return;
+
+        const rec = window.__veisRecommendations;
+        const hasSuggestions = ['people', 'opportunities', 'wealth_lessons', 'business_wisdom']
+          .some(key => Array.isArray(rec[key]) && rec[key].length > 0);
+        if (!hasSuggestions) return;
+
+        window.__veisDiscoveryPopupPending = false;
+        if (window.__veisDiscoveryPopupTimer) clearTimeout(window.__veisDiscoveryPopupTimer);
+
+        const suggestionsHtml = renderVEISMissionRecommendations()
+          .replace('mb-5 rounded-2xl border', 'rounded-2xl border')
+          .replace('shadow-[0_1px_3px_rgba(15,23,42,0.04)]', 'shadow-none');
+        openModal(
+          '<div class="mb-3 flex items-center justify-between gap-3">' +
+            '<div><div class="text-[10px] font-extrabold tracking-[.15em] uppercase text-[#2255D6]">Your VEIS discovery</div>' +
+            '<p class="text-xs text-slate-500 mt-1">Fresh suggestions based on your mission.</p></div>' +
+            '<button type="button" data-action="close-modal" aria-label="Close suggestions" class="rounded-full px-3 py-2 text-sm font-bold text-slate-500 hover:bg-slate-100">✕</button>' +
+          '</div>' + suggestionsHtml
+        );
+
+        const dialog = document.getElementById('modalDialog');
+        if (dialog) {
+          dialog.addEventListener('click', function onDiscoveryAction(event) {
+            if (!event.target.closest('button, a')) return;
+            if (window.__veisDiscoveryPopupTimer) {
+              clearTimeout(window.__veisDiscoveryPopupTimer);
+              window.__veisDiscoveryPopupTimer = null;
+            }
+            dialog.removeEventListener('click', onDiscoveryAction);
+            closeModal();
+          });
+        }
+
+        window.__veisDiscoveryPopupTimer = window.setTimeout(() => {
+          window.__veisDiscoveryPopupTimer = null;
+          closeModal();
+        }, 30000);
       }
 
       function maybePromptVEISOnboarding() {
@@ -8867,6 +8920,9 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       }
 
       function navigateTo(route, param = null) {
+        if (route === 'home' && state.currentUser?.onboardingCompletedAt) {
+          window.__veisDiscoveryPopupPending = true;
+        }
         state.currentRoute = route;
         state.routeParam = param;
         state.searchQuery = '';
@@ -8881,6 +8937,9 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
         saveState();
         renderApp();
+        if (route === 'home' && state.currentUser?.onboardingCompletedAt && supabaseClient) {
+          loadVEISPersonalizedRecommendations();
+        }
         if (state.currentUser && ['opportunities','events','loan','wisdom','capital','grants'].includes(route) && supabaseClient) {
           const entityType = route === 'loan' ? 'wealth_lesson' : (route === 'wisdom' ? 'business_wisdom' : 'opportunity');
           const eventType = route === 'loan' || route === 'wisdom' ? 'open_lesson' : 'open_opportunity';
@@ -11595,6 +11654,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
       function bootVEISApp() {
         try {
+          window.__veisDiscoveryPopupPending = true;
           runDailyBotWisdomScheduler();
           const deepLink = String(location.hash || '');
           if (deepLink.startsWith('#live-')) { const id = deepLink.slice(6); setTimeout(() => enterFullScreenLiveRoom(id, false), 250); }
