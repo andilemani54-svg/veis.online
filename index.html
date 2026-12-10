@@ -1641,6 +1641,21 @@
 
           try { sessionStorage.setItem(sessionKey, '1'); } catch (error) {}
 
+          // A verified view also teaches VEIS which topics this member is exploring.
+          try {
+            const topicResult = await supabaseClient.from('veis_post_topics').select('topic').eq('post_id', post.id).order('confidence', { ascending: false }).limit(3);
+            const topics = (topicResult.data || []).map(function(row) { return row.topic; }).filter(Boolean);
+            if (topics.length) {
+              for (const topic of topics) {
+                const activityResult = await supabaseClient.rpc('veis_record_activity', { p_event_type: 'view', p_entity_type: 'post', p_entity_id: post.id, p_topic: topic });
+                if (activityResult.error) console.warn('VEIS topic activity was not recorded:', activityResult.error);
+              }
+            } else {
+              const activityResult = await supabaseClient.rpc('veis_record_activity', { p_event_type: 'view', p_entity_type: 'post', p_entity_id: post.id, p_topic: null });
+              if (activityResult.error) console.warn('VEIS post activity was not recorded:', activityResult.error);
+            }
+          } catch (activityError) { console.warn('VEIS activity tracking was unavailable:', activityError); }
+
           // The database trigger owns the count. Read it back; never add a
           // speculative client-side increment that could drift from Supabase.
           const { data: countRow, error: countError } = await supabaseClient
@@ -2679,7 +2694,10 @@
               coverUrl: profile?.cover_url || state.currentUser?.coverUrl || '',
               birthday: profile?.birthday || state.currentUser?.birthday || '',
               businessAnniversary: profile?.business_anniversary || state.currentUser?.businessAnniversary || '',
-              socials: { ...DEFAULT_SOCIALS, ...(profile?.socials || {}), email: authUser.email }
+              socials: { ...DEFAULT_SOCIALS, ...(profile?.socials || {}), email: authUser.email },
+              professionalIdentities: Array.isArray(profile?.professional_identities) ? profile.professional_identities : [],
+              onboardingCompletedAt: profile?.onboarding_completed_at || null,
+              onboardingSkippedAt: profile?.onboarding_skipped_at || null
             };
 
             if (wallet) {
@@ -2912,7 +2930,9 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           syncCelebrationNotifications();
           saveState();
           renderApp();
-        } catch (err) {}
+          await loadVEISPersonalizedRecommendations();
+          maybePromptVEISOnboarding();
+        } catch (err) { console.error('VEIS Supabase sync error:', err); }
       }
 
       function renderBotPill() {
@@ -3968,6 +3988,8 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
               ${renderQuickAccessCards(true)}
 
+              ${isLoggedIn ? renderVEISMissionRecommendations() : ''}
+
               <section>
                 <div class="flex items-center justify-between mb-3.5">
                   <h2 class="text-lg font-extrabold text-[#0F172A]">Community Feed</h2>
@@ -4109,6 +4131,9 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                       </button>
                       <button type="button" data-action="open-subscription" class="px-3.5 py-2 rounded-full bg-[#F1F5F9] text-[#0F172A] hover:bg-slate-200 text-xs font-bold transition">
                         Manage Plan
+                      </button>
+                      <button type="button" data-action="open-veis-onboarding" class="px-3.5 py-2 rounded-full bg-[#EAF1FF] text-[#2255D6] hover:bg-blue-100 text-xs font-bold transition">
+                        My VEIS Mission
                       </button>
                     ` : `
                       ${renderConnectionActions(person, true)}
@@ -7085,6 +7110,222 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         overlay.classList.remove('flex');
       }
 
+      // VEIS Intelligent Onboarding: member mission, goals and discovery preferences.
+      const VEIS_ONBOARDING_IDENTITIES = [
+        'Entrepreneur / Founder','Business Owner','Investor','Shareholder',
+        'Aspiring Entrepreneur','Professional / Employee','Business Consultant',
+        'Mentor','Student / Researcher','Service Provider','Corporate / Institution'
+      ];
+      const VEIS_ONBOARDING_GOALS = [
+        'Start a business','Grow an existing business','Find investment opportunities',
+        'Find investors or funding','Find business partners','Build wealth through business',
+        'Develop my professional career','Find customers and clients','Learn business finance',
+        'Improve business operations','Explore business opportunities','Offer mentorship or services'
+      ];
+      const VEIS_ONBOARDING_LOOKING_FOR = [
+        'Startups seeking investment','Established businesses','Businesses seeking capital',
+        'Investors and shareholders','Mentors and advisors','Business partners',
+        'Customers and clients','Suppliers and service providers','Career opportunities',
+        'Business education and practical lessons','Events and professional networking'
+      ];
+      const VEIS_ONBOARDING_INDUSTRIES = [
+        'Agriculture','Technology','Manufacturing','Real Estate','Finance',
+        'Retail & E-commerce','Education','Healthcare','Energy','Logistics & Transport',
+        'Tourism & Hospitality','Construction','Mining','Professional Services','Food & Beverage'
+      ];
+
+      function veisOnboardingOptionGroup(title, items, group, selected) {
+        selected = selected || [];
+        return '<section class="space-y-2"><div class="font-extrabold text-sm text-[#0F172A]">' + title + '</div>' +
+          '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">' +
+          items.map(function(item) {
+            return '<label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-[#E2E8F0] bg-white hover:border-[#2255D6] cursor-pointer text-xs text-[#334155]">' +
+              '<input type="checkbox" data-onboarding-group="' + group + '" value="' + escapeHtml(item) + '"' +
+              (selected.includes(item) ? ' checked' : '') +
+              ' class="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#2255D6] focus:ring-[#2255D6] shrink-0" />' +
+              '<span>' + escapeHtml(item) + '</span></label>';
+          }).join('') + '</div></section>';
+      }
+
+      async function showVEISOnboardingModal(force) {
+        const user = state.currentUser;
+        if (!user || !supabaseClient) return;
+        if (!force && (user.onboardingCompletedAt || user.onboardingSkippedAt)) return;
+        const sessionResult = await supabaseClient.auth.getSession();
+        const sessionUserId = sessionResult.data && sessionResult.data.session && sessionResult.data.session.user && sessionResult.data.session.user.id;
+        if (!sessionUserId || sessionUserId !== user.id) {
+          showToast('Please verify your email and sign in to complete your VEIS mission.');
+          return;
+        }
+        if (window.__veisOnboardingPromptedFor === user.id && !force) return;
+        window.__veisOnboardingPromptedFor = user.id;
+
+        let selectedGoals = [];
+        let selectedLookingFor = [];
+        let selectedIndustries = [];
+        try {
+          const results = await Promise.all([
+            supabaseClient.from('veis_member_goals').select('goal,goal_type').eq('user_id', user.id),
+            supabaseClient.from('veis_member_interests').select('topic,source').eq('user_id', user.id)
+          ]);
+          const goals = results[0].data || [];
+          const interests = results[1].data || [];
+          selectedGoals = goals.filter(function(x) { return x.goal_type === 'goal'; }).map(function(x) { return x.goal; });
+          selectedLookingFor = goals.filter(function(x) { return x.goal_type === 'looking_for'; }).map(function(x) { return x.goal; });
+          selectedIndustries = interests.map(function(x) { return x.topic; }).filter(function(x) { return VEIS_ONBOARDING_INDUSTRIES.includes(x); });
+        } catch (error) {
+          console.warn('VEIS onboarding preferences could not be preloaded:', error);
+        }
+
+        const identities = Array.isArray(user.professionalIdentities) ? user.professionalIdentities : [];
+        openModal(
+          '<div class="max-h-[82vh] overflow-y-auto pr-1">' +
+            '<div class="flex items-start justify-between gap-3 mb-3"><div>' +
+              '<div class="text-[10px] uppercase tracking-[.16em] font-extrabold text-[#2255D6]">Your VEIS mission</div>' +
+              '<h2 class="text-xl font-extrabold text-[#0F172A] mt-1">What are you hoping to achieve?</h2>' +
+              '<p class="text-xs text-[#64748B] mt-1 leading-relaxed">Help VEIS understand your professional goals so we can recommend relevant people, business information, opportunities and lessons.</p>' +
+            '</div><button type="button" data-action="close-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">✕</button></div>' +
+            '<form id="veisOnboardingForm" class="space-y-5">' +
+              veisOnboardingOptionGroup('1. Which professional identities describe you?', VEIS_ONBOARDING_IDENTITIES, 'identity', identities) +
+              veisOnboardingOptionGroup('2. What would you like to achieve?', VEIS_ONBOARDING_GOALS, 'goal', selectedGoals) +
+              veisOnboardingOptionGroup('3. What would you like to discover on VEIS?', VEIS_ONBOARDING_LOOKING_FOR, 'looking_for', selectedLookingFor) +
+              veisOnboardingOptionGroup('4. Which industries interest you?', VEIS_ONBOARDING_INDUSTRIES, 'industry', selectedIndustries) +
+              '<div class="rounded-xl bg-[#EFF6FF] border border-blue-100 p-3 text-xs text-[#334155] leading-relaxed">VEIS uses these preferences together with your activity on the platform. You can change your mission later from your profile.</div>' +
+              '<div class="flex flex-col-reverse sm:flex-row justify-between gap-2 pt-1">' +
+                '<button type="button" data-action="skip-veis-onboarding" class="px-4 py-2.5 rounded-xl border border-[#E2E8F0] text-xs font-bold text-[#475569]">I&#39;ll do this later</button>' +
+                '<button id="veisOnboardingSaveBtn" type="submit" class="px-5 py-2.5 rounded-xl bg-[#2255D6] hover:bg-[#1B46B8] text-white text-xs font-extrabold">Save my VEIS mission</button>' +
+              '</div>' +
+            '</form>' +
+          '</div>'
+        );
+      }
+
+      async function saveVEISOnboardingPreferences(skip) {
+        const user = state.currentUser;
+        if (!user || !supabaseClient) return;
+        if (skip && user.onboardingCompletedAt) { closeModal(); return; }
+        const sessionResult = await supabaseClient.auth.getSession();
+        const sessionUserId = sessionResult.data && sessionResult.data.session && sessionResult.data.session.user && sessionResult.data.session.user.id;
+        if (!sessionUserId || sessionUserId !== user.id) {
+          showToast('Please verify your email or sign in again before saving your VEIS mission.');
+          return;
+        }
+
+        const form = document.getElementById('veisOnboardingForm');
+        const checked = function(group) {
+          return Array.from(form ? form.querySelectorAll('input[data-onboarding-group="' + group + '"]:checked') : []).map(function(el) { return el.value; });
+        };
+        const identities = skip ? [] : checked('identity');
+        const goals = skip ? [] : checked('goal');
+        const lookingFor = skip ? [] : checked('looking_for');
+        const industries = skip ? [] : checked('industry');
+        if (!skip && !identities.length && !goals.length && !lookingFor.length && !industries.length) {
+          showToast('Please select at least one identity, goal or interest.'); return;
+        }
+
+        const button = document.getElementById('veisOnboardingSaveBtn');
+        if (button) { button.disabled = true; button.textContent = 'Saving your preferences…'; }
+        try {
+          const deleteResult = await supabaseClient.from('veis_member_goals').delete().eq('user_id', user.id);
+          if (deleteResult.error) throw deleteResult.error;
+
+          const goalRows = goals.map(function(goal) { return { user_id: user.id, goal_type: 'goal', goal: goal }; })
+            .concat(lookingFor.map(function(goal) { return { user_id: user.id, goal_type: 'looking_for', goal: goal }; }));
+          if (goalRows.length) {
+            const goalInsert = await supabaseClient.from('veis_member_goals').insert(goalRows);
+            if (goalInsert.error) throw goalInsert.error;
+          }
+
+          const existingResult = await supabaseClient.from('veis_member_interests').select('topic,source').eq('user_id', user.id);
+          if (existingResult.error) throw existingResult.error;
+          const clearResult = await supabaseClient.from('veis_member_interests').delete().eq('user_id', user.id).eq('source', 'onboarding');
+          if (clearResult.error) throw clearResult.error;
+          const existingNonOnboarding = new Set((existingResult.data || [])
+            .filter(function(item) { return item.source !== 'onboarding'; })
+            .map(function(item) { return String(item.topic).toLowerCase(); }));
+          const interestRows = industries.filter(function(topic) { return !existingNonOnboarding.has(topic.toLowerCase()); })
+            .map(function(topic) { return { user_id: user.id, topic: topic, weight: 2.0, source: 'onboarding' }; });
+          if (interestRows.length) {
+            const interestInsert = await supabaseClient.from('veis_member_interests').insert(interestRows);
+            if (interestInsert.error) throw interestInsert.error;
+          }
+
+          const now = new Date().toISOString();
+          const profileResult = await supabaseClient.from('profiles').update({
+            professional_identities: identities,
+            onboarding_completed_at: skip ? null : now,
+            onboarding_skipped_at: skip ? now : null,
+            onboarding_version: 1
+          }).eq('id', user.id);
+          if (profileResult.error) throw profileResult.error;
+
+          user.professionalIdentities = identities;
+          user.onboardingCompletedAt = skip ? null : now;
+          user.onboardingSkippedAt = skip ? now : null;
+          window.__veisOnboardingPromptedFor = user.id;
+          saveState();
+          closeModal();
+          showToast(skip ? 'You can set your VEIS mission any time from your profile.' : 'Your VEIS mission has been saved. Your recommendations are being personalised.');
+          await loadVEISPersonalizedRecommendations();
+          renderApp();
+        } catch (error) {
+          console.error('VEIS onboarding save failed:', error);
+          showToast(error && error.message ? error.message : 'We could not save your preferences. Please try again.');
+          if (button) { button.disabled = false; button.textContent = 'Save my VEIS mission'; }
+        }
+      }
+
+      async function loadVEISPersonalizedRecommendations() {
+        if (!state.currentUser || !supabaseClient || !state.currentUser.onboardingCompletedAt) {
+          window.__veisRecommendations = null; return null;
+        }
+        try {
+          const result = await supabaseClient.rpc('veis_get_personalized_recommendations', { p_limit: 6 });
+          if (result.error) throw result.error;
+          window.__veisRecommendations = result.data || null;
+          if (state.currentRoute === 'home') renderApp();
+          return window.__veisRecommendations;
+        } catch (error) {
+          console.warn('VEIS personalized recommendations unavailable:', error);
+          window.__veisRecommendations = null;
+          return null;
+        }
+      }
+
+      function renderVEISMissionRecommendations() {
+        const rec = window.__veisRecommendations;
+        if (!rec || !state.currentUser || !state.currentUser.onboardingCompletedAt) return '';
+        const people = Array.isArray(rec.people) ? rec.people.slice(0,3) : [];
+        const opportunities = Array.isArray(rec.opportunities) ? rec.opportunities.slice(0,2) : [];
+        const lessons = Array.isArray(rec.wealth_lessons) ? rec.wealth_lessons.slice(0,2) : [];
+        const wisdom = Array.isArray(rec.business_wisdom) ? rec.business_wisdom.slice(0,2) : [];
+        return '<section class="mb-5 rounded-2xl border border-[#DCE7F8] bg-white p-4 sm:p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">' +
+          '<div class="flex items-start justify-between gap-3 mb-3"><div><div class="text-[10px] font-extrabold tracking-[.15em] uppercase text-[#2255D6]">Personalised discovery</div>' +
+          '<h2 class="text-lg font-extrabold text-[#0F172A] mt-1">Recommended for your mission</h2><p class="text-xs text-[#64748B] mt-1">People, opportunities and learning selected around your goals.</p></div>' +
+          '<button type="button" data-action="open-veis-onboarding" class="text-xs font-bold text-[#2255D6] whitespace-nowrap">Edit mission</button></div>' +
+          (people.length ? '<div class="mb-3"><div class="text-xs font-extrabold text-[#334155] mb-2">People to connect with</div><div class="grid grid-cols-1 sm:grid-cols-3 gap-2">' +
+            people.map(function(person) {
+              return '<button type="button" data-action="view-member" data-id="' + escapeHtml(person.id) + '" class="text-left p-3 rounded-xl border border-[#E6ECF5] hover:border-[#2255D6]">' +
+                '<div class="font-bold text-xs text-[#0F172A]">' + escapeHtml(person.full_name || 'VEIS Member') + '</div>' +
+                '<div class="text-[11px] text-[#64748B] mt-1">' + escapeHtml(person.role || 'Professional') + ' · ' + escapeHtml(person.venture || 'VEIS Member') + '</div>' +
+                '<div class="text-[10px] text-[#64748B] mt-1">' + escapeHtml(person.location || '') + '</div></button>';
+            }).join('') + '</div></div>' : '') +
+          (opportunities.length ? '<div class="mb-3"><div class="flex items-center justify-between mb-2"><div class="text-xs font-extrabold text-[#334155]">Relevant opportunities</div><button type="button" data-route="opportunities" class="text-[11px] font-bold text-[#2255D6]">View all</button></div>' +
+            opportunities.map(function(item) { return '<button type="button" data-route="opportunities" class="block w-full text-left p-2.5 mb-1 rounded-lg bg-[#F8FAFC] hover:bg-blue-50 text-xs font-semibold text-[#334155]">' + escapeHtml(item.title || 'Business opportunity') + '</button>'; }).join('') + '</div>' : '') +
+          (lessons.length ? '<div><div class="flex items-center justify-between mb-2"><div class="text-xs font-extrabold text-[#334155]">Recommended learning</div><button type="button" data-route="loan" class="text-[11px] font-bold text-[#2255D6]">Explore lessons</button></div><div class="flex flex-wrap gap-2">' +
+            lessons.map(function(item) { return '<button type="button" data-route="loan" class="px-3 py-2 rounded-lg bg-[#F8FAFC] text-[11px] font-semibold text-[#334155]">' + escapeHtml(item.title || 'Business lesson') + '</button>'; }).join('') + '</div></div>' : '') +
+          (wisdom.length ? '<div class="mt-3"><div class="flex items-center justify-between mb-2"><div class="text-xs font-extrabold text-[#334155]">Business knowledge for you</div><button type="button" data-route="wisdom" class="text-[11px] font-bold text-[#2255D6]">Explore knowledge</button></div>' +
+            wisdom.map(function(item) { return '<button type="button" data-route="wisdom" class="block w-full text-left p-2.5 mb-1 rounded-lg bg-[#F8FAFC] text-xs font-semibold text-[#334155]">' + escapeHtml(item.title || 'Business knowledge') + '</button>'; }).join('') + '</div>' : '') +
+          '</section>';
+      }
+
+      function maybePromptVEISOnboarding() {
+        const user = state.currentUser;
+        if (!user || user.onboardingCompletedAt || user.onboardingSkippedAt) return;
+        if (window.__veisOnboardingPromptedFor === user.id) return;
+        showVEISOnboardingModal(false);
+      }
+
       function showAuthModal(initialMode = 'login') {
         const isSignup = initialMode === 'signup';
         openModal(`
@@ -8640,6 +8881,12 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
 
         saveState();
         renderApp();
+        if (state.currentUser && ['opportunities','events','loan','wisdom','capital','grants'].includes(route) && supabaseClient) {
+          const entityType = route === 'loan' ? 'wealth_lesson' : (route === 'wisdom' ? 'business_wisdom' : 'opportunity');
+          const eventType = route === 'loan' || route === 'wisdom' ? 'open_lesson' : 'open_opportunity';
+          const topic = route === 'capital' || route === 'grants' ? 'funding' : (route === 'loan' ? 'entrepreneurship' : (route === 'wisdom' ? 'business strategy' : route));
+          supabaseClient.rpc('veis_record_activity', { p_event_type: eventType, p_entity_type: entityType, p_entity_id: null, p_topic: topic }).then(({error}) => { if (error) console.warn('VEIS activity event was not recorded:', error); });
+        }
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
 
@@ -8687,6 +8934,14 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         if (!actionTarget) return;
 
         const action = actionTarget.getAttribute('data-action');
+
+        if (action === 'open-veis-onboarding') {
+          await showVEISOnboardingModal(true);
+          return;
+        } else if (action === 'skip-veis-onboarding') {
+          await saveVEISOnboardingPreferences(true);
+          return;
+        }
 
         if (action === 'veis-wealth-tab') {
           window.__veisWealthTab = actionTarget.getAttribute('data-tab') || 'learn';
@@ -10013,6 +10268,11 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           return;
         }
 
+        if (e.target.id === 'veisOnboardingForm') {
+          e.preventDefault();
+          await saveVEISOnboardingPreferences(false);
+          return;
+        }
         if (e.target.id === 'authForm') {
           e.preventDefault();
           const mode = e.target.getAttribute('data-mode');
@@ -10055,6 +10315,11 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                   return;
                 }
                 if (data?.user?.id) userId = data.user.id;
+                if (!data?.session) {
+                  closeModal();
+                  showToast('Your VEIS account has been created. Please check your email, confirm your address, then sign in to complete your mission profile.');
+                  return;
+                }
                 await supabaseClient.from('profiles').upsert({
                   id: userId,
                   full_name: fullName,
@@ -10062,7 +10327,9 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                   role,
                   venture,
                   subscription: tier,
-                  is_admin: isDesignatedAdmin
+                  is_admin: isDesignatedAdmin,
+                  professional_identities: [],
+                  onboarding_version: 0
                 });
                 await supabaseClient.from('wallets').upsert({
                   user_id: userId,
@@ -10114,6 +10381,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             closeModal();
             renderApp();
             showToast(`Welcome ${fullName}! 50 promotional V-Coins have been added to your E-Wallet.`);
+            showVEISOnboardingModal(true);
           } else {
             let userId = 'user-' + Date.now();
             let resolvedName = isDesignatedAdmin ? 'Andile Mani' : email.split('@')[0];
@@ -10202,7 +10470,10 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               coverUrl: '',
               birthday: '',
               businessAnniversary: '',
-              socials: resolvedSocials
+              socials: resolvedSocials,
+              professionalIdentities: Array.isArray(prof?.professional_identities) ? prof.professional_identities : [],
+              onboardingCompletedAt: prof?.onboarding_completed_at || null,
+              onboardingSkippedAt: prof?.onboarding_skipped_at || null
             };
             pushWelcomeAndVCoinNotifications(resolvedName, resolvedTier, 0);
             syncCelebrationNotifications();
