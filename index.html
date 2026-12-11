@@ -2832,6 +2832,26 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               .eq('id', authUser.id)
               .maybeSingle();
 
+            if (!profile) {
+              const { data: corporateApplication } = await supabaseClient
+                .from('veis_corporate_applications')
+                .select('status')
+                .eq('applicant_user_id', authUser.id)
+                .maybeSingle();
+              if (corporateApplication) {
+                await supabaseClient.auth.signOut();
+                state.currentUser = null;
+                state.messages = [];
+                state.activeChatId = '';
+                state.mobileChatOpen = false;
+                saveState();
+                showToast(corporateApplication.status === 'declined'
+                  ? 'Your Corporate application was not approved. Please contact VEIS if you need clarification.'
+                  : 'Your Corporate application is pending VEIS review. Platform access will begin after approval.');
+                return;
+              }
+            }
+
             const { data: wallet } = await supabaseClient
               .from('wallets')
               .select('v_coins, balance, total_earned, total_withdrawn, promotional_balance')
@@ -3131,10 +3151,16 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
           </span>`;
         }
+        if (tier === 'corporate') {
+          return `<span title="Corporate" class="inline-flex items-center justify-center ${dim} rounded-full bg-amber-400 text-[#422006] shrink-0 shadow-xs ring-1 ring-amber-500/50">
+            <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+          </span>`;
+        }
         return '';
       }
 
       function getSubscriptionLabel(tier) {
+        if (tier === 'corporate') return 'Corporate Account • R400/month';
         if (tier === 'business') return 'Business Account • R100/month';
         if (tier === 'standard') return 'Standard Account • R50/month';
         return 'Free Account (0 V-Coins)';
@@ -3265,7 +3291,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               ${item.badge ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full ${item.badge === 'V-COINS' ? 'bg-amber-400 text-slate-950' : 'bg-red-500 text-white'} tracking-wide">${item.badge}</span>` : ''}
             </button>
           `;
-        }).join('') + `<button type="button" data-route="business-legends" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.currentRoute === 'business-legends' ? 'bg-[#2255D6] text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Business Legends Studio</span></button>` + installNavHtml + (settingsItem ? `
+        }).join('') + `<button type="button" data-route="business-legends" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.currentRoute === 'business-legends' ? 'bg-[#2255D6] text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Business Legends Studio</span></button>` + (isUserAdmin() ? `<button type="button" data-route="corporate-applications" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.currentRoute === 'corporate-applications' ? 'bg-[#2255D6] text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}"><span class="text-amber-300">◆</span><span>Corporate Applications</span></button>` : '') + installNavHtml + (settingsItem ? `
           <button type="button" data-route="${settingsItem.route}" class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
             state.currentRoute === settingsItem.route
               ? 'bg-[#2255D6] text-white shadow-sm'
@@ -7183,6 +7209,26 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         `;
       }
 
+      function renderVEISCorporateApplicationsView() {
+        if (!isUserAdmin()) return `<div class="bg-white rounded-2xl border border-rose-200 p-5"><h2 class="font-extrabold text-[#0F172A]">Access restricted</h2><p class="text-sm text-[#64748B] mt-1">Only VEIS administrators can review Corporate applications.</p></div>`;
+        return `<section class="space-y-4"><div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-[10px] uppercase tracking-[.16em] font-extrabold text-amber-600">VEIS Administration</p><h1 class="text-xl font-extrabold text-[#0F172A] mt-1">Corporate Applications</h1><p class="text-sm text-[#64748B] mt-1">Review the business and its stated location. Record research and any site-visit findings before deciding.</p></div><span class="px-3 py-1.5 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold">Gold Corporate Status • R400/month</span></div><div id="corporateApplicationsList" class="space-y-3"><div class="rounded-2xl border border-[#E6ECF5] bg-white p-5 text-sm text-[#64748B]">Loading Corporate applications…</div></div></section>`;
+      }
+
+      async function loadVEISCorporateApplications() {
+        const target = document.getElementById('corporateApplicationsList');
+        if (!target || !isUserAdmin() || !supabaseClient) return;
+        const { data, error } = await supabaseClient.from('veis_corporate_applications').select('*').order('created_at', { ascending: false });
+        if (error) {
+          target.innerHTML = `<div class="rounded-2xl border border-rose-200 bg-white p-4 text-sm text-rose-700">Could not load applications: ${escapeHtml(error.message)}</div>`;
+          return;
+        }
+        if (!data?.length) {
+          target.innerHTML = `<div class="rounded-2xl border border-[#E6ECF5] bg-white p-5 text-sm text-[#64748B]">There are no Corporate applications yet.</div>`;
+          return;
+        }
+        target.innerHTML = data.map(app => `<article class="rounded-2xl border ${app.status === 'pending' ? 'border-amber-200' : 'border-[#E6ECF5]'} bg-white p-4 sm:p-5 shadow-xs space-y-3"><div class="flex flex-wrap items-start justify-between gap-2"><div><h2 class="font-extrabold text-[#0F172A]">${escapeHtml(app.business_name)}</h2><p class="text-xs text-[#64748B] mt-1">Applicant: ${escapeHtml(app.applicant_name)} · ${escapeHtml(app.applicant_role || 'Business Representative')}</p><p class="text-xs text-[#64748B]">${escapeHtml(app.applicant_email)}</p><p class="text-xs text-[#334155] mt-2">Business location: <strong>${escapeHtml(app.business_location)}</strong></p></div><span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${app.status === 'pending' ? 'bg-amber-100 text-amber-900' : app.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">${escapeHtml(app.status)}</span></div>${app.status === 'pending' ? `<form id="corporateReviewForm" data-application-id="${app.id}" class="border-t border-[#E6ECF5] pt-3 space-y-2"><div><label class="block text-xs font-bold text-[#334155] mb-1">VEIS research notes</label><textarea name="admin_notes" rows="2" class="w-full rounded-xl border border-[#E2E8F0] p-2.5 text-xs" placeholder="Record business existence, reputation and public information…"></textarea></div><div><label class="block text-xs font-bold text-[#334155] mb-1">Site visit notes (if applicable)</label><textarea name="site_visit_notes" rows="2" class="w-full rounded-xl border border-[#E2E8F0] p-2.5 text-xs" placeholder="Record visit date, location observations or write Not required…"></textarea></div><div class="flex flex-wrap justify-end gap-2"><button type="submit" name="decision" value="declined" class="px-4 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-bold">Decline</button><button type="submit" name="decision" value="approved" class="px-4 py-2 rounded-xl bg-amber-400 text-amber-950 text-xs font-extrabold">Approve Corporate</button></div></form>` : `<div class="border-t border-[#E6ECF5] pt-3 text-xs text-[#64748B]"><p>Reviewed: ${app.reviewed_at ? new Date(app.reviewed_at).toLocaleString() : '—'}</p><p class="mt-1">Research: ${escapeHtml(app.admin_notes || '—')}</p><p class="mt-1">Site visit: ${escapeHtml(app.site_visit_notes || '—')}</p></div>`}</article>`).join('');
+      }
+
       function renderApp() {
         applyTheme();
         syncTotalVCoinBalance();
@@ -7269,6 +7315,10 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         else if (route === 'connect') container.innerHTML = renderConnectView();
         else if (route === 'settings') container.innerHTML = renderSettingsView();
         else if (route === 'feedback') container.innerHTML = renderVEISFeedbackView();
+        else if (route === 'corporate-applications') {
+          container.innerHTML = renderVEISCorporateApplicationsView();
+          loadVEISCorporateApplications();
+        }
         else container.innerHTML = renderSecondaryDestination(route);
         observeVisiblePostCards();
       }
@@ -7602,8 +7652,24 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                     <option value="free">Free Account</option>
                     <option value="standard">Standard Account (Blue Verified Badge)</option>
                     <option value="business">Business Account (Green Verified Badge)</option>
+                    <option value="corporate">Corporate Account (Gold Corporate Status) — R400/month</option>
                   </select>
                   <p class="mt-1 text-[11px] text-[#64748B]">Every new member receives 10 promotional V-Coins. Purchases and withdrawals are currently disabled.</p>
+                </div>
+                <div id="corporateSignupFields" class="hidden rounded-xl border border-amber-300 bg-amber-50/60 p-3.5 space-y-3">
+                  <div>
+                    <p class="text-sm font-extrabold text-amber-950">Corporate application</p>
+                    <p class="mt-1 text-[11px] leading-relaxed text-amber-900">Corporate status is reserved for established, well-known businesses. VEIS will research the business and its location before making an approval decision. No document upload is required. Your account remains pending until approved.</p>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-[#334155] mb-1">Registered / Public Business Name</label>
+                    <input id="authCorporateBusinessName" type="text" maxlength="200" placeholder="e.g. Shoprite Group (Pty) Ltd" class="w-full px-3.5 py-2.5 rounded-xl border border-amber-200 text-sm" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold text-[#334155] mb-1">Business Location / Head Office</label>
+                    <input id="authCorporateBusinessLocation" type="text" maxlength="500" placeholder="City, province, country or head-office address" class="w-full px-3.5 py-2.5 rounded-xl border border-amber-200 text-sm" />
+                  </div>
+                  <p class="text-[11px] font-semibold text-amber-900">R400 per month after approval. Selecting Corporate submits an application; it does not grant Corporate status automatically.</p>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -7653,6 +7719,18 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             </form>
           </div>
         `);
+        const tierSelect = document.getElementById('authTier');
+        const corporateFields = document.getElementById('corporateSignupFields');
+        const corporateName = document.getElementById('authCorporateBusinessName');
+        const corporateLocation = document.getElementById('authCorporateBusinessLocation');
+        const syncCorporateFields = () => {
+          const selected = tierSelect?.value === 'corporate';
+          corporateFields?.classList.toggle('hidden', !selected);
+          if (corporateName) corporateName.required = !!selected;
+          if (corporateLocation) corporateLocation.required = !!selected;
+        };
+        tierSelect?.addEventListener('change', syncCorporateFields);
+        syncCorporateFields();
       }
 
       function showCreatePostModal() {
@@ -10564,9 +10642,16 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             const role = document.getElementById('authRole')?.value.trim() || 'Founder';
             const venture = document.getElementById('authVenture')?.value.trim() || 'VEIS Member';
             const tier = isDesignatedAdmin ? 'business' : (document.getElementById('authTier')?.value || 'free');
+            const corporateBusinessName = (document.getElementById('authCorporateBusinessName')?.value || '').trim();
+            const corporateBusinessLocation = (document.getElementById('authCorporateBusinessLocation')?.value || '').trim();
+            if (tier === 'corporate' && (!corporateBusinessName || !corporateBusinessLocation)) {
+              showToast('Please enter the business name and business location for the Corporate application.');
+              if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Submit Corporate Application'; }
+              return;
+            }
             const birthday = document.getElementById('authBirthday')?.value || '';
             const businessAnniversary = document.getElementById('authBizAnniversary')?.value || '';
-            const welcomeCoins = getTierWelcomeVCoins(tier);
+            const welcomeCoins = tier === 'corporate' ? 0 : getTierWelcomeVCoins(tier);
 
             let userId = 'user-' + Date.now();
             if (supabaseClient) {
@@ -10574,7 +10659,13 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                 const { data, error } = await supabaseClient.auth.signUp({
                   email,
                   password,
-                  options: { data: { full_name: fullName, role, venture, subscription: tier } }
+                  options: { data: {
+                    full_name: fullName, role, venture, subscription: tier,
+                    ...(tier === 'corporate' ? {
+                      corporate_business_name: corporateBusinessName,
+                      corporate_business_location: corporateBusinessLocation
+                    } : {})
+                  } }
                 });
                 if (error) {
                   showToast(error.message);
@@ -10582,6 +10673,12 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                   return;
                 }
                 if (data?.user?.id) userId = data.user.id;
+                if (tier === 'corporate') {
+                  if (data?.session) await supabaseClient.auth.signOut();
+                  closeModal();
+                  showToast('Your Corporate application has been submitted. Please confirm your email if requested. Your VEIS account will remain pending until the VEIS team completes its review.');
+                  return;
+                }
                 if (!data?.session) {
                   closeModal();
                   showToast('Your VEIS account has been created. Please check your email, confirm your address, then sign in to complete your mission profile.');
@@ -10673,6 +10770,22 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                 if (data?.user) {
                   userId = data.user.id;
                   const { data: prof } = await supabaseClient.from('profiles').select('*').eq('id', userId).maybeSingle();
+                  if (!prof) {
+                    const { data: corporateApplication } = await supabaseClient
+                      .from('veis_corporate_applications')
+                      .select('status, business_name')
+                      .eq('applicant_user_id', userId)
+                      .maybeSingle();
+                    if (corporateApplication) {
+                      await supabaseClient.auth.signOut();
+                      const statusMessage = corporateApplication.status === 'declined'
+                        ? 'Your Corporate application was not approved. Please contact VEIS if you need clarification.'
+                        : 'Your Corporate application is still pending review. You will be able to sign in after VEIS approves and activates your account.';
+                      showToast(statusMessage);
+                      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Sign In to VEIS'; }
+                      return;
+                    }
+                  }
                   if (prof) {
                     resolvedName = prof.full_name || resolvedName;
                     resolvedRole = prof.role || resolvedRole;
@@ -11880,6 +11993,51 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           }
         }
       }
+
+    document.addEventListener('submit', async (event) => {
+      const form = event.target;
+      if (!form || form.id !== 'corporateReviewForm') return;
+      event.preventDefault();
+      if (!isUserAdmin() || !supabaseClient) {
+        showToast('Only VEIS administrators can review Corporate applications.');
+        return;
+      }
+      const decision = event.submitter?.value;
+      if (!['approved', 'declined'].includes(decision)) return;
+      const applicationId = form.getAttribute('data-application-id');
+      const adminNotes = form.querySelector('[name="admin_notes"]')?.value || '';
+      const siteVisitNotes = form.querySelector('[name="site_visit_notes"]')?.value || '';
+      if (decision === 'approved' && adminNotes.trim().length < 10) {
+        showToast('Please record your VEIS research findings before approving Corporate status.');
+        return;
+      }
+      const buttons = Array.from(form.querySelectorAll('button[type="submit"]'));
+      buttons.forEach(button => { button.disabled = true; });
+      const { data, error } = await supabaseClient.rpc('review_veis_corporate_application', {
+        p_application_id: applicationId,
+        p_decision: decision,
+        p_admin_notes: adminNotes,
+        p_site_visit_notes: siteVisitNotes
+      });
+      if (error) {
+        buttons.forEach(button => { button.disabled = false; });
+        showToast(error.message || 'The Corporate application could not be updated.');
+        return;
+      }
+      const { error: noticeError } = await supabaseClient.functions.invoke('veis-corporate-notification', {
+        body: { application_id: applicationId }
+      });
+      if (noticeError) {
+        showToast(decision === 'approved'
+          ? 'Corporate account activated, but the email notice could not be sent. Check the VEIS email service configuration.'
+          : 'Application declined, but the email notice could not be sent. Check the VEIS email service configuration.');
+      } else {
+        showToast(decision === 'approved'
+          ? 'Corporate status approved, account activated and applicant emailed.'
+          : 'Corporate application declined and applicant emailed.');
+      }
+      await loadVEISCorporateApplications();
+    });
 
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', bootVEISApp);
