@@ -1180,8 +1180,8 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         vCoinWithdrawn: 0,
         vCoinConfig: {
           exchangeRateCoinsPerZar: 100,
-          viewsThreshold: 1000,
-          rewardCoinsPerThreshold: 50,
+          viewsThreshold: 500,
+          rewardCoinsPerThreshold: 15,
           commissionRate: 0.10,
           minWithdrawalCoins: 15000,
           packages: [
@@ -1201,13 +1201,11 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             { id: 'gift-crown', name: 'Empire Crown', emoji: '👑', coins: 5000 }
           ],
           upgrades: [
-            { id: 'upg-standard', name: 'Standard Verified Badge (Blue)', tier: 'standard', coins: 500, desc: 'Verified member badge + priority live co-host invitations.' },
-            { id: 'upg-business', name: 'Business Verified Suite (Green)', tier: 'business', coins: 1500, desc: 'Green Business badge + featured company profile reach.' }
+            { id: 'upg-standard', name: 'Standard Account', tier: 'standard', coins: 5000, desc: 'Monthly Standard membership subscription.' },
+            { id: 'upg-business', name: 'Business Account', tier: 'business', coins: 10000, desc: 'Monthly Business membership subscription.' }
           ],
           adPackages: [
-            { id: 'ad-post-boost', name: 'Post Visibility Boost (3 Days)', duration: '3 Days', coins: 500, desc: 'Give one of your posts extra visibility across the VEIS entrepreneur feed.' },
-            { id: 'ad-biz-spotlight', name: 'Business Profile Spotlight (7 Days)', duration: '7 Days', coins: 1000, desc: 'Highlight your venture in the partner discovery directory.' },
-            { id: 'ad-event-promo', name: 'Opportunity & Event Campaign (14 Days)', duration: '14 Days', coins: 2000, desc: 'Promote a product launch, event, or supplier tender.' }
+            { id: 'ad-standard', name: 'VEIS Advertisement', duration: '3 Days', coins: 500, desc: 'Run a sponsored advertisement across VEIS for the standard campaign period.' }
           ]
         },
         bankDetails: {
@@ -1491,6 +1489,18 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
       }
 
       let state = loadState();
+      // Apply the current VEIS V-Coin service catalogue even for members with older cached settings.
+      state.vCoinConfig = state.vCoinConfig || {};
+      state.vCoinConfig.exchangeRateCoinsPerZar = 100;
+      state.vCoinConfig.viewsThreshold = 500;
+      state.vCoinConfig.rewardCoinsPerThreshold = 15;
+      state.vCoinConfig.upgrades = [
+        { id: 'upg-standard', name: 'Standard Account', tier: 'standard', coins: 5000, desc: 'Monthly Standard membership subscription.' },
+        { id: 'upg-business', name: 'Business Account', tier: 'business', coins: 10000, desc: 'Monthly Business membership subscription.' }
+      ];
+      state.vCoinConfig.adPackages = [
+        { id: 'ad-standard', name: 'VEIS Advertisement', duration: '3 Days', coins: 500, desc: 'Run a sponsored advertisement across VEIS for the standard campaign period.' }
+      ];
 
       // VEIS PWA installation management.
       let deferredInstallPrompt = null;
@@ -1549,8 +1559,8 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         return !!(person.isApprovedMentor || person.mentorStatus === 'approved');
       }
 
-      const MENTOR_ANNUAL_FEE = 3000; // Existing VEIS mentor membership price: 12 months
-      const BUSINESS_PLAN_PUBLISH_FEE = 150;
+      const MENTOR_ANNUAL_FEE = 2000; // VEIS mentorship membership: existing 12-month term
+      const BUSINESS_PLAN_PUBLISH_FEE = 800;
 
       function isCurrentUserApprovedMentor() {
         if (!state.currentUser) return false;
@@ -1578,7 +1588,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           return;
         }
         if (!deductVCoinCost(MENTOR_ANNUAL_FEE)) {
-          showToast(`The Mentorship Member badge costs ${MENTOR_ANNUAL_FEE.toLocaleString()} V-Coins for 12 months. Please top up your wallet.`);
+          showToast(`The Mentorship Member badge costs ${MENTOR_ANNUAL_FEE.toLocaleString()} V-Coins (R${(MENTOR_ANNUAL_FEE / 100).toFixed(2)}) for 12 months. Please top up your wallet.`);
           return;
         }
         const app = getCurrentUserMentorApplication();
@@ -1608,9 +1618,9 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         ) || null;
       }
 
-      // Every new VEIS member receives 50 promotional V-Coins, regardless of tier.
+      // Every new VEIS member receives 10 promotional V-Coins, regardless of tier.
       function getTierWelcomeVCoins(tier) {
-        return 50;
+        return 10;
       }
 
       const MESSAGE_BUSINESS_THEMES = [
@@ -1884,27 +1894,24 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
       }
 
       function getFullVCoinsTermsHtml() {
-        const rate = Number(state.vCoinConfig?.exchangeRateCoinsPerZar || 100);
-        const threshold = Number(state.vCoinConfig?.viewsThreshold || 1000);
-        const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 50);
-        const minWd = Math.max(15000, Number(state.vCoinConfig?.minWithdrawalCoins || 15000));
+        const rate = 100;
         return `
           <div class="space-y-3 text-xs sm:text-sm text-[#334155] leading-relaxed">
             <div class="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E6ECF5]">
-              <h3 class="font-extrabold text-[#0F172A] mb-1">1. Overview & Exchange Rate</h3>
-              <p>VEIS V-Coins are the official digital currency of <strong>VEIS — The City of Business</strong>. The baseline exchange rate is <strong>${rate} V-Coins = R1.00 ZAR</strong>.</p>
+              <h3 class="font-extrabold text-[#0F172A] mb-1">1. V-Coin Value</h3>
+              <p>The VEIS reference rate is <strong>100 V-Coins = R1.00</strong>. V-Coins are an internal VEIS service credit and are not currently cash-redeemable.</p>
             </div>
             <div class="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E6ECF5]">
-              <h3 class="font-extrabold text-[#0F172A] mb-1">2. Buying V-Coins (In-Ecosystem Use Only)</h3>
-              <p>Members may purchase V-Coin packages (Starter R5 / 500 VC up to Enterprise R1,000 / 100,000 VC). Purchased V-Coins credit your wallet immediately and may be spent on live stream gifts, account upgrades, and business advertising. <strong>Purchased V-Coins are non-withdrawable.</strong></p>
+              <h3 class="font-extrabold text-[#0F172A] mb-1">2. Earning V-Coins</h3>
+              <p>New accounts receive <strong>10 promotional V-Coins</strong>. A member earns <strong>15 V-Coins once</strong> when an individual post reaches 500 genuine unique member views. Repeat views by the same member do not count again.</p>
             </div>
             <div class="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E6ECF5]">
-              <h3 class="font-extrabold text-[#0F172A] mb-1">3. Earning V-Coins (1,000 Qualified Views & Live Gifts)</h3>
-              <p>Creators earn <strong>+${reward} V-Coins for every ${threshold.toLocaleString()} qualified views</strong> on eligible posts (duplicate page refreshes and automated bots are excluded), as well as V-Coins gifted by viewers during Live sessions.</p>
+              <h3 class="font-extrabold text-[#0F172A] mb-1">3. Using V-Coins on VEIS</h3>
+              <p>V-Coins are intended for VEIS services, including account subscriptions, post boosting, advertising, business-plan publishing, and mentorship membership. Current listed prices are shown in the Wallet.</p>
             </div>
             <div class="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E6ECF5]">
-              <h3 class="font-extrabold text-[#0F172A] mb-1">4. Creator Withdrawals & 10% Platform Commission</h3>
-              <p>Only <strong>Earned V-Coins</strong> (from qualified content views and live stream gifts) are eligible for bank withdrawal once you reach the minimum threshold of <strong>${minWd.toLocaleString()} earned V-Coins</strong>. VEIS retains a <strong>10% platform commission</strong> and pays out <strong>90%</strong> to the creator's verified bank account.</p>
+              <h3 class="font-extrabold text-[#0F172A] mb-1">4. Purchases and Withdrawals</h3>
+              <p><strong>V-Coin purchases and cash withdrawals are disabled.</strong> V-Coins cannot currently be converted to cash or withdrawn to a bank account. This policy will only change after VEIS has the required payment and payout infrastructure.</p>
             </div>
           </div>
         `;
@@ -2054,7 +2061,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-xl">↗</div>
             <div class="min-w-0 flex-1">
               <p class="text-sm font-extrabold text-slate-900">Reach more people with your post</p>
-              <p class="mt-1 text-xs leading-relaxed text-slate-600">Boost it to help more VEIS members discover your update. 500 V-Coins · 3 days.</p>
+              <p class="mt-1 text-xs leading-relaxed text-slate-600">Boost it to help more VEIS members discover your update. 150 V-Coins (R1.50) · 3 days.</p>
               <div class="mt-3 flex items-center gap-2">
                 <button type="button" data-action="boost-post" data-id="${escapeHtml(postId)}" class="rounded-lg bg-[#2255D6] px-3 py-2 text-xs font-bold text-white hover:bg-[#1B46B8]">Boost post</button>
                 <button type="button" data-action="dismiss-boost-nudge" class="rounded-lg px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-100">Not now</button>
@@ -3128,8 +3135,8 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
       }
 
       function getSubscriptionLabel(tier) {
-        if (tier === 'business') return 'Business Account (50 V-Coins • Green Badge)';
-        if (tier === 'standard') return 'Standard Account (20 V-Coins • Blue Badge)';
+        if (tier === 'business') return 'Business Account • R100/month';
+        if (tier === 'standard') return 'Standard Account • R50/month';
         return 'Free Account (0 V-Coins)';
       }
 
@@ -3502,7 +3509,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                     </button>
                     <div class="veis-post-menu hidden absolute right-0 top-10 z-30 w-48 rounded-xl border border-[#E2E8F0] bg-white p-1.5 shadow-xl">
                       <button type="button" data-action="edit-post" data-id="${escapeHtml(post.id)}" class="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-[#334155] hover:bg-slate-100">Edit post</button>
-                      <button type="button" data-action="boost-post" data-id="${escapeHtml(post.id)}" class="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-[#2255D6] hover:bg-blue-50">${post.boostExpiresAt && post.boostExpiresAt > Date.now() ? 'Extend reach boost' : 'Boost post · Reach more viewers'}</button>
+                      <button type="button" data-action="boost-post" data-id="${escapeHtml(post.id)}" class="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-[#2255D6] hover:bg-blue-50">${post.boostExpiresAt && post.boostExpiresAt > Date.now() ? 'Extend reach boost' : 'Boost post · 150 V-Coins'}</button>
                       <button type="button" data-action="delete-post" data-id="${escapeHtml(post.id)}" class="w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50">Delete post</button>
                     </div>
                   </div>
@@ -4812,7 +4819,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                   <div>
                     <p class="text-sm font-extrabold text-indigo-950">Your Mentor & Educator application is approved</p>
                     <p class="text-xs text-indigo-800 mt-1">Your application is approved. Pay with V-Coins to activate your Mentorship Member badge and unlock publishing in the Mentorship & Education Hub and Business Wisdom.</p>
-                    <p class="text-xs font-bold text-indigo-900 mt-2">${MENTOR_ANNUAL_FEE.toLocaleString()} V-Coins · 12 months</p>
+                    <p class="text-xs font-bold text-indigo-900 mt-2">${MENTOR_ANNUAL_FEE.toLocaleString()} V-Coins (R${(MENTOR_ANNUAL_FEE / 100).toFixed(2)}) · 12 months</p>
                   </div>
                   <button type="button" data-action="pay-mentor-membership" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">Pay / Renew Mentorship Member Badge</button>
                 </div>
@@ -5732,8 +5739,8 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           const withdrawnBal = Math.max(0, Number(state.vCoinWithdrawn || 0));
           const withdrawableBal = getWithdrawableVCoinBalance();
           const rate = Number(state.vCoinConfig?.exchangeRateCoinsPerZar || 100);
-          const threshold = Number(state.vCoinConfig?.viewsThreshold || 1000);
-          const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 50);
+          const threshold = Number(state.vCoinConfig?.viewsThreshold || 500);
+          const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 15);
           const minWd = Math.max(15000, Number(state.vCoinConfig?.minWithdrawalCoins || 15000));
           const commRate = Number(state.vCoinConfig?.commissionRate ?? 0.10);
           const activeSubTab = state.walletSubTab || 'statement';
@@ -5745,7 +5752,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             { id: 'buy', icon: '⏸', label: 'Purchases Disabled', variant: 'primary' },
             { id: 'withdraw', icon: '⏸', label: 'Withdrawals Disabled', variant: 'emerald' },
             { id: 'statement', icon: '📄', label: 'Statement', variant: 'glass' },
-            { id: 'earn', icon: '👁️', label: '1,000-View Rewards', variant: 'glass' },
+            { id: 'earn', icon: '👁️', label: '500-View Rewards', variant: 'glass' },
             { id: 'spend', icon: '🚀', label: 'Ads & Upgrades', variant: 'glass' },
             { id: 'terms', icon: '📜', label: 'Rules', variant: 'glass' }
           ];
@@ -5764,7 +5771,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                 <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E6ECF5]">
                   <div>
                     <h2 class="text-base font-extrabold text-[#0F172A]">E-Wallet Statement — Earned vs. Spent</h2>
-                    <p class="text-xs text-[#64748B]">Every V-Coin earned, purchased, spent, and withdrawn in real time.</p>
+                    <p class="text-xs text-[#64748B]">Your V-Coins earned and spent on VEIS services.</p>
                   </div>
                   <div class="flex flex-wrap items-center gap-2 text-xs">
                     <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-extrabold">Money In: +${totalInflow.toLocaleString()} VC</span>
@@ -5819,17 +5826,17 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               </div>
             `;
           } else if (activeSubTab === 'earn') {
-            const qualifiedCycles = Math.floor(totalPostViews / threshold);
-            const estimatedViewCoins = qualifiedCycles * reward;
+            const qualifiedCycles = myPosts.filter(p => Number(p.views || 0) >= 500).length;
+            const estimatedViewCoins = qualifiedCycles * 15;
             tabBodyHtml = `
               <div class="space-y-4">
                 <div class="bg-white rounded-2xl border border-[#E6ECF5] p-5 shadow-xs space-y-3">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h2 class="text-base font-extrabold text-[#0F172A]">1,000-View Creator Rewards</h2>
-                      <p class="text-xs text-[#64748B]">Rule: <strong>${threshold.toLocaleString()} qualified views = ${reward} V-Coins</strong>. Duplicate refreshes & bots excluded.</p>
+                      <h2 class="text-base font-extrabold text-[#0F172A]">500-View Creator Rewards</h2>
+                      <p class="text-xs text-[#64748B]">Rule: <strong>500 unique views on one post = 15 V-Coins once</strong>. Duplicate views and bots are excluded.</p>
                     </div>
-                    <span class="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-extrabold">${threshold.toLocaleString()} Views = ${reward} VC</span>
+                    <span class="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-extrabold">500 unique views / post = 15 VC</span>
                   </div>
                   <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                     <div class="p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E6ECF5]">
@@ -5861,10 +5868,10 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                         <div>
                           <h3 class="text-sm font-extrabold text-[#0F172A]">${escapeHtml(upg.name)}</h3>
                           <p class="text-xs text-[#64748B] mt-1">${escapeHtml(upg.desc)}</p>
-                          <p class="text-base font-extrabold text-[#2255D6] mt-2">${Number(upg.coins).toLocaleString()} V-Coins</p>
+                          <p class="text-base font-extrabold text-[#2255D6] mt-2">${Number(upg.coins).toLocaleString()} V-Coins <span class="text-xs text-[#64748B]">(R${(Number(upg.coins) / 100).toFixed(2)} / month)</span></p>
                         </div>
                         <button type="button" data-action="spend-vcoin-upgrade" data-upg-id="${escapeHtml(upg.id)}" class="mt-4 w-full py-2 rounded-xl bg-[#0E1731] hover:bg-[#2255D6] text-white text-xs font-bold transition">
-                          Upgrade for ${Number(upg.coins).toLocaleString()} VC
+                          Subscribe for ${Number(upg.coins).toLocaleString()} VC/month
                         </button>
                       </div>
                     `).join('')}
@@ -5880,7 +5887,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                           <span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">${escapeHtml(ad.duration)}</span>
                           <h3 class="text-sm font-extrabold text-[#0F172A] mt-2">${escapeHtml(ad.name)}</h3>
                           <p class="text-xs text-[#64748B] mt-1">${escapeHtml(ad.desc)}</p>
-                          <p class="text-base font-extrabold text-amber-700 mt-2">${Number(ad.coins).toLocaleString()} V-Coins</p>
+                          <p class="text-base font-extrabold text-amber-700 mt-2">${Number(ad.coins).toLocaleString()} V-Coins <span class="text-xs text-[#64748B]">(R${(Number(ad.coins) / 100).toFixed(2)})</span></p>
                         </div>
                         <button type="button" data-action="spend-vcoin-ad" data-ad-id="${escapeHtml(ad.id)}" class="mt-4 w-full py-2 rounded-xl bg-[#2255D6] hover:bg-[#1B46B8] text-white text-xs font-bold transition">
                           Launch Ad (${Number(ad.coins).toLocaleString()} VC)
@@ -5979,7 +5986,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 class="text-2xl font-extrabold text-[#0F172A]">VEIS V-Coins E-Wallet</h1>
-                  <p class="text-sm text-[#64748B]">Live V-Coins status, instant top-ups, bank withdrawals, and your earned vs. spent statement.</p>
+                  <p class="text-sm text-[#64748B]">Your V-Coin balance, earned rewards, VEIS service prices, and transaction statement.</p>
                 </div>
                 <button type="button" data-route="analytics" class="px-3.5 py-2 rounded-xl bg-[#EFF6FF] text-[#2255D6] text-xs font-bold">
                   View Post Analytics →
@@ -6085,7 +6092,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           const totalComments = myPosts.reduce((sum, p) => sum + (p.comments || []).length, 0);
           const rate = Math.max(1, Number(state.vCoinConfig?.exchangeRateCoinsPerZar || 100));
           const threshold = Math.max(1, Number(state.vCoinConfig?.viewsThreshold || 1000));
-          const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 50);
+          const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 15);
           const perfVCoins = myPosts.reduce((sum, p) => sum + (Math.floor(Number(p.views || 0) / threshold) * reward), 0);
           const perfZar = (perfVCoins / rate).toFixed(2);
           const engagementRate = totalPostViews > 0 ? (((totalLikes + totalComments) / totalPostViews) * 100).toFixed(1) : '0.0';
@@ -7596,7 +7603,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                     <option value="standard">Standard Account (Blue Verified Badge)</option>
                     <option value="business">Business Account (Green Verified Badge)</option>
                   </select>
-                  <p class="mt-1 text-[11px] text-[#64748B]">Every new member receives 50 promotional V-Coins, regardless of account tier. Promotional coins are for advertising and boosts only.</p>
+                  <p class="mt-1 text-[11px] text-[#64748B]">Every new member receives 10 promotional V-Coins. Purchases and withdrawals are currently disabled.</p>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -7694,7 +7701,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                   <input id="postIsSponsored" type="checkbox" class="rounded text-[#2255D6]" />
                   <span class="min-w-0">
                     <span class="block text-sm font-extrabold text-amber-300">Publish as a Sponsored Ad</span>
-                    <span class="block mt-1 text-xs font-semibold text-amber-200">500 V-Coins · 3 days</span>
+                    <span class="block mt-1 text-xs font-semibold text-amber-200">500 V-Coins (R5) · 3 days</span>
                   </span>
                 </label>
               </div>
@@ -7777,7 +7784,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               <button type="button" data-action="close-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">✕</button>
             </div>
             <div class="rounded-xl border border-amber-200 bg-amber-50 p-3 mb-4">
-              <p class="text-xs font-extrabold text-amber-950">${BUSINESS_PLAN_PUBLISH_FEE} V-Coins publishing fee</p>
+              <p class="text-xs font-extrabold text-amber-950">${BUSINESS_PLAN_PUBLISH_FEE} V-Coins (R${(BUSINESS_PLAN_PUBLISH_FEE / 100).toFixed(2)}) publishing fee</p>
               <p class="text-[11px] text-amber-800 mt-0.5">One fee per published pitch — for Business, NGO or Donation projects.</p>
             </div>
             <form id="publishBusinessPlanForm" class="space-y-3.5">
@@ -7833,7 +7840,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               </div>
               <div class="flex flex-wrap justify-end gap-2 pt-2">
                 <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E2E8F0] text-xs font-bold">Cancel</button>
-                <button type="submit" class="px-5 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Pay ${BUSINESS_PLAN_PUBLISH_FEE} V-Coins & Publish</button>
+                <button type="submit" class="px-5 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Pay ${BUSINESS_PLAN_PUBLISH_FEE} V-Coins (R${(BUSINESS_PLAN_PUBLISH_FEE / 100).toFixed(2)}) & Publish</button>
               </div>
             </form>
           </div>
@@ -8577,7 +8584,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             <div class="flex items-center justify-between">
               <div>
                 <h2 class="text-lg font-extrabold text-[#0F172A]">Account Tier & Identity Verification</h2>
-                <p class="text-xs text-[#64748B]">Verify your identity & business to unlock verified badges and welcome V-Coins.</p>
+                <p class="text-xs text-[#64748B]">Verify your identity and business to activate your selected account tier. Membership fees are paid from the Wallet.</p>
               </div>
               <button type="button" data-action="close-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">✕</button>
             </div>
@@ -8596,7 +8603,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                   <input type="radio" name="subTier" value="standard" ${currentTier === 'standard' ? 'checked' : ''} class="mt-1" />
                   <div>
                     <div class="flex items-center gap-1.5">
-                      <p class="text-sm font-extrabold text-[#0F172A]">Standard Account • +20 V-Coins</p>
+                      <p class="text-sm font-extrabold text-[#0F172A]">Standard Account • 5,000 V-Coins / R50 monthly</p>
                       ${renderSubscriptionBadge('standard')}
                     </div>
                     <p class="text-xs text-[#64748B]">Blue verified badge • Requires Government ID + Live Selfie verification.</p>
@@ -8607,7 +8614,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                   <input type="radio" name="subTier" value="business" ${currentTier === 'business' ? 'checked' : ''} class="mt-1" />
                   <div>
                     <div class="flex items-center gap-1.5">
-                      <p class="text-sm font-extrabold text-[#0F172A]">Business Account • +50 V-Coins</p>
+                      <p class="text-sm font-extrabold text-[#0F172A]">Business Account • 10,000 V-Coins / R100 monthly</p>
                       ${renderSubscriptionBadge('business')}
                     </div>
                     <p class="text-xs text-[#64748B]">Green business verified badge • Requires ID + CIPC Business Registration + Live Selfie.</p>
@@ -8786,7 +8793,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
         const likes = Number(post.likes || 0);
         const cmts = (post.comments || []).length;
         const threshold = Math.max(1, Number(state.vCoinConfig?.viewsThreshold || 1000));
-        const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 50);
+        const reward = Number(state.vCoinConfig?.rewardCoinsPerThreshold || 15);
         const rate = Math.max(1, Number(state.vCoinConfig?.exchangeRateCoinsPerZar || 100));
         const completedCycles = Math.floor(v / threshold);
         const coinsEarned = completedCycles * reward;
@@ -9956,8 +9963,8 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
           const id = actionTarget.getAttribute('data-id');
           const post = state.posts.find(p => p.id === id);
           if (!post || !state.currentUser || post.authorId !== state.currentUser.id) { showToast('Only the post owner can boost this post.'); return; }
-          const cost = 500;
-          if (!deductVCoinCost(cost)) { showToast('Reach boost costs 500 V-Coins for 3 days. Please top up your wallet.'); return; }
+          const cost = 150;
+          if (!deductVCoinCost(cost)) { showToast('Post boosting costs 150 V-Coins (R1.50) for 3 days. Please check your wallet balance.'); return; }
           post.isPromoted = true;
           post.isSponsored = true;
           post.isBoosted = true;
@@ -10593,10 +10600,10 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                 });
                 await supabaseClient.from('wallets').upsert({
                   user_id: userId,
-                  v_coins: welcomeCoins,
-                  balance: welcomeCoins,
-                  promotional_balance: welcomeCoins
-                });
+                  v_coins: 0,
+                  balance: 0,
+                  promotional_balance: 0
+                }, { onConflict: 'user_id', ignoreDuplicates: true });
               } catch (err) {}
             }
 
@@ -10640,7 +10647,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
             startVEISLiveSessionSync();
             closeModal();
             renderApp();
-            showToast(`Welcome ${fullName}! 50 promotional V-Coins have been added to your E-Wallet.`);
+            showToast(`Welcome ${fullName}! 10 promotional V-Coins have been added to your E-Wallet.`);
             showVEISOnboardingModal(true);
           } else {
             let userId = 'user-' + Date.now();
@@ -10822,7 +10829,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
               Math.max(0, Number(state.vCoinPurchased || 0)) +
               Math.max(0, Number(getWithdrawableVCoinBalance() || 0));
             if (availableCoins < sponsoredCost) {
-              showToast('A Sponsored Ad costs 500 V-Coins for 3 days. Please top up your wallet or publish as a regular post.');
+              showToast('A Sponsored Ad costs 500 V-Coins (R5) for 3 days. Please check your wallet balance or publish as a regular post.');
               return;
             }
           }
@@ -10937,7 +10944,7 @@ if (!dbPostsError && Array.isArray(dbPosts)) {
                 await supabaseClient.from('posts').delete().eq('id', insertedPostId);
                 insertedPostId = '';
               }
-              throw new Error('A Sponsored Ad costs 500 V-Coins for 3 days. Your available balance has changed; please try again.');
+              throw new Error('A Sponsored Ad costs 500 V-Coins (R5) for 3 days. Your available balance has changed; please try again.');
             }
             if (isSponsored) sponsoredCoinsDeducted = true;
 
