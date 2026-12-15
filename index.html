@@ -10970,6 +10970,9 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   venture,
                   subscription: tier,
                   is_admin: isDesignatedAdmin,
+                  birthday: birthday || null,
+                  birthday_visibility: 'full',
+                  business_anniversary: businessAnniversary || null,
                   professional_identities: [],
                   onboarding_version: 0
                 });
@@ -10993,6 +10996,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               avatarUrl: '',
               coverUrl: '',
               birthday,
+              birthdayVisibility: 'full',
               businessAnniversary,
               termsAcceptedAt: new Date().toISOString(),
               socials: { ...DEFAULT_SOCIALS, email }
