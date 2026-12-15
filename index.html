@@ -3550,7 +3550,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                 <div class="min-w-0 flex-1">
                   <button type="button" data-action="view-member" data-id="${escapeHtml(post.authorId)}" class="flex flex-wrap items-center gap-1.5 text-left group max-w-full">
                     <span class="text-sm font-bold text-[#0F172A] group-hover:text-[#2255D6] transition">${escapeHtml(post.authorName)}</span>
-                    ${renderSubscriptionBadge(post.authorSubscription)}
+                    ${renderSubscriptionBadge(post.authorId === state.currentUser?.id ? state.currentUser.subscription : post.authorSubscription)}
                     ${isAuthorMentor ? renderMentorPill() : ''}
                     ${post.isBot ? renderBotPill() : ''}
                     ${isAuthorAdmin ? renderAdminPill() : ''}
