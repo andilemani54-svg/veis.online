@@ -1461,6 +1461,8 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           return {
             ...base,
             ...parsed,
+            // Business Plans are private Supabase records; never trust a browser-local cache.
+            businessPlans: [],
             // Remove legacy fictional demo broadcasts already saved in this browser.
             // Preserve genuine active streams and all unrelated user data.
             liveStreams: Array.isArray(parsed.liveStreams)
@@ -1582,12 +1584,12 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         return isUserAdmin() || (!!state.currentUser && isPersonApprovedMentor(state.currentUser));
       }
 
-      function activateMentorMembership() {
+      async function activateMentorMembership() {
         if (!state.currentUser || !hasApprovedMentorApplication()) {
           showToast('Your Mentor & Educator application must be approved before activating membership.');
           return;
         }
-        if (!deductVCoinCost(MENTOR_ANNUAL_FEE)) {
+        if (!(await deductVCoinCost(MENTOR_ANNUAL_FEE, { reason: 'VEIS Mentorship Member badge (12 months)' }))) {
           showToast(`The Mentorship Member badge costs ${MENTOR_ANNUAL_FEE.toLocaleString()} V-Coins (R${(MENTOR_ANNUAL_FEE / 100).toFixed(2)}) for 12 months. Please top up your wallet.`);
           return;
         }
@@ -1705,30 +1707,36 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
       }
 
       // Promotional signup credits are only usable for approved advertising/boosts.
-      function deductVCoinCost(cost, options = {}) {
-        let rem = Number(cost || 0);
-        if (rem <= 0) return true;
-        const purchased = Math.max(0, Number(state.vCoinPurchased || 0));
-        const earned = getWithdrawableVCoinBalance();
-        const promotional = options.allowPromotional ? Math.max(0, Number(state.vCoinPromotional || 0)) : 0;
-        if (purchased + earned + promotional < rem) return false;
-
-        const fromPurchased = Math.min(purchased, rem);
-        state.vCoinPurchased = Number((purchased - fromPurchased).toFixed(2));
-        rem = Number((rem - fromPurchased).toFixed(2));
-
-        const fromEarned = Math.min(earned, rem);
-        if (fromEarned > 0) {
-          state.vCoinWithdrawn = Number((Number(state.vCoinWithdrawn || 0) + fromEarned).toFixed(2));
-          rem = Number((rem - fromEarned).toFixed(2));
+      async function deductVCoinCost(cost, options = {}) {
+        const amount = Math.ceil(Number(cost || 0));
+        if (amount <= 0) return true;
+        if (!state.currentUser || !supabaseClient) {
+          state.lastVcoinSpendError = 'Please sign in to use your VEIS wallet.';
+          return false;
         }
-
-        if (rem > 0 && options.allowPromotional) {
-          state.vCoinPromotional = Number((Math.max(0, Number(state.vCoinPromotional || 0)) - rem).toFixed(2));
+        try {
+          const reason = String(options.reason || 'VEIS service spend').slice(0, 200);
+          const { data, error } = await supabaseClient.rpc('veis_spend_vcoins', {
+            p_amount: amount,
+            p_reason: reason,
+            p_allow_promotional: !!options.allowPromotional
+          });
+          if (error) throw error;
+          state.vCoinEarned = Number(data?.total_earned || 0);
+          state.vCoinWithdrawn = Number(data?.total_withdrawn || 0);
+          state.vCoinPromotional = Number(data?.promotional_balance || 0);
+          const totalBalance = Math.max(Number(data?.balance || 0), Number(data?.v_coins || 0));
+          state.vCoinPurchased = Math.max(0, Number((totalBalance - getWithdrawableVCoinBalance() - state.vCoinPromotional).toFixed(2)));
+          state.vCoinSpent = Number((Number(state.vCoinSpent || 0) + amount).toFixed(2));
+          state.lastVcoinSpendTransactionId = data?.transaction_id || '';
+          state.lastVcoinSpendError = '';
+          syncTotalVCoinBalance();
+          return true;
+        } catch (error) {
+          console.error('VEIS secure V-Coin spend failed:', error);
+          state.lastVcoinSpendError = error?.message || 'Wallet transaction could not be completed.';
+          return false;
         }
-        state.vCoinSpent = Number((Number(state.vCoinSpent || 0) + Number(cost || 0)).toFixed(2));
-        syncTotalVCoinBalance();
-        return true;
       }
 
       function recordLedgerEntry(entry) {
@@ -2815,6 +2823,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           // A cached profile is not proof of authentication. Clear stale local identity.
           if (!authUser && state.currentUser) {
             state.currentUser = null;
+            state.businessPlans = [];
             state.messages = [];
             state.activeChatId = '';
             state.mobileChatOpen = false;
@@ -2824,8 +2833,10 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             window.__veisFeedbackError = '';
             saveState();
           }
+          if (!authUser) state.businessPlans = [];
 
           if (authUser) {
+            state.businessPlans = [];
             const { data: profile } = await supabaseClient
               .from('profiles')
               .select('*')
@@ -2841,6 +2852,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               if (corporateApplication) {
                 await supabaseClient.auth.signOut();
                 state.currentUser = null;
+                state.businessPlans = [];
                 state.messages = [];
                 state.activeChatId = '';
                 state.mobileChatOpen = false;
@@ -2876,6 +2888,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               isApprovedMentor: !!(profile?.is_approved_mentor || state.currentUser?.isApprovedMentor || autoAdmin),
               mentorSpecialty: profile?.mentor_specialty || state.currentUser?.mentorSpecialty || '',
               verificationStatus: profile?.verification_status || 'Standard Member',
+              isApprovedInvestor: !!profile?.is_approved_investor,
               avatarUrl: profile?.avatar_url || '',
               coverUrl: profile?.cover_url || state.currentUser?.coverUrl || '',
               birthday: profile?.birthday || state.currentUser?.birthday || '',
@@ -2895,13 +2908,11 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               const dbEarned = Number(wallet.total_earned || 0);
               const dbWithdrawn = Number(wallet.total_withdrawn || 0);
               const dbPromotional = Number(wallet.promotional_balance || 0);
-              const dbTotal = Number(wallet.balance ?? wallet.v_coins ?? 0);
-              if (dbEarned > state.vCoinEarned) state.vCoinEarned = dbEarned;
-              if (dbWithdrawn > state.vCoinWithdrawn) state.vCoinWithdrawn = dbWithdrawn;
-              state.vCoinPromotional = Math.max(Number(state.vCoinPromotional || 0), dbPromotional);
-              if (dbTotal > syncTotalVCoinBalance()) {
-                state.vCoinPurchased = Math.max(0, Number((dbTotal - getWithdrawableVCoinBalance() - state.vCoinPromotional).toFixed(2)));
-              }
+              const dbTotal = Number(wallet.v_coins || 0);
+              state.vCoinEarned = dbEarned;
+              state.vCoinWithdrawn = dbWithdrawn;
+              state.vCoinPromotional = dbPromotional;
+              state.vCoinPurchased = Math.max(0, Number((dbTotal - getWithdrawableVCoinBalance() - dbPromotional).toFixed(2)));
               syncTotalVCoinBalance();
             }
           }
@@ -2930,6 +2941,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   venture: p.venture || 'VEIS Member',
                   location: p.location || 'South Africa',
                   subscription: p.subscription || 'free',
+                  verificationStatus: p.verification_status || 'Standard Member',
                   connected: !!prev?.connected,
                   avatarUrl: p.avatar_url || '',
                   isOnline: !!p.last_seen_at && Date.now() - new Date(p.last_seen_at).getTime() < 120000,
@@ -3088,6 +3100,88 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
   state.posts = [...mappedPosts, ...botPosts];
           }
 
+          // Business Plans are database records, not browser-local content.
+          // Supabase RLS returns only plans owned by this member, VEIS admins,
+          // or members approved for investor access.
+          if (state.currentUser) {
+            try {
+              const { data: dbBusinessPlans, error: plansError } = await supabaseClient
+                .from('veis_business_plans')
+                .select('*')
+                .eq('status', 'published')
+                .order('created_at', { ascending: false })
+                .limit(100);
+              if (plansError) throw plansError;
+              state.businessPlans = (dbBusinessPlans || []).map(plan => {
+                const publisher = plan.owner_id === state.currentUser.id
+                  ? state.currentUser
+                  : (state.realUsers || []).find(member => member.id === plan.owner_id);
+                return {
+                  id: plan.id,
+                  authorId: plan.owner_id,
+                  authorName: publisher?.name || 'VEIS Member',
+                  planType: plan.plan_type,
+                  pitchCategory: plan.pitch_category || 'Business',
+                  title: plan.title,
+                  businessName: plan.business_name,
+                  industry: plan.industry || '',
+                  fundingAsk: plan.funding_ask || '',
+                  summary: plan.summary,
+                  videoUrl: plan.video_url || '',
+                  documentPath: plan.document_path || '',
+                  documentName: plan.document_name || '',
+                  documentType: plan.document_mime_type || '',
+                  date: plan.created_at ? new Date(plan.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Published',
+                  publishedAt: plan.created_at
+                };
+              });
+            } catch (plansError) {
+              console.error('VEIS Business Plans could not load from Supabase:', plansError);
+            }
+
+            try {
+              const { data: verificationRequest, error: verificationError } = await supabaseClient
+                .from('veis_verification_requests')
+                .select('id,requested_tier,status,payment_status,submitted_at')
+                .eq('user_id', state.currentUser.id)
+                .order('submitted_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+              if (verificationError) throw verificationError;
+              state.currentUser.verificationRequestStatus = verificationRequest?.status || '';
+              state.currentUser.verificationPaymentStatus = verificationRequest?.payment_status || '';
+            } catch (verificationError) {
+              console.warn('VEIS verification request status could not load:', verificationError);
+            }
+
+            try {
+              const { data: dbTransactions, error: transactionError } = await supabaseClient
+                .from('vcoin_transactions')
+                .select('id,transaction_type,amount,balance_after,description,coin_source,created_at')
+                .eq('user_id', state.currentUser.id)
+                .order('created_at', { ascending: false })
+                .limit(100);
+              if (transactionError) throw transactionError;
+              state.walletTransactions = (dbTransactions || []).map(tx => ({
+                id: tx.id,
+                time: tx.created_at ? new Date(tx.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '',
+                status: 'Completed',
+                type: tx.transaction_type,
+                category: tx.coin_source || 'V-Coin',
+                label: tx.description || tx.transaction_type,
+                amount: Math.abs(Number(tx.amount || 0)),
+                direction: Number(tx.amount || 0) < 0 ? 'out' : 'in',
+                withdrawable: tx.coin_source === 'earned'
+              }));
+              state.vCoinSpent = Math.max(0, (dbTransactions || []).reduce((sum, tx) => {
+                if (tx.transaction_type === 'refund') return sum - Math.max(0, Number(tx.amount || 0));
+                return sum + Math.max(0, -Number(tx.amount || 0));
+              }, 0));
+            } catch (transactionError) {
+              console.warn('VEIS V-Coin statement could not load:', transactionError);
+            }
+          }
+
           // Opportunities and events are shared platform content. Always read them
           // from Supabase so desktop and mobile show the same published records.
           try {
@@ -3174,8 +3268,11 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         `;
       }
 
-      function renderSubscriptionBadge(tier, size = 'sm') {
+      function renderSubscriptionBadge(tier, size = 'sm', verificationStatus = '') {
         const dim = size === 'lg' ? 'w-5 h-5' : 'w-4 h-4';
+        if (tier === 'standard' && verificationStatus !== 'Standard Verified') return '';
+        if (tier === 'business' && verificationStatus !== 'Business Verified') return '';
+        if (tier === 'corporate' && verificationStatus !== 'Corporate') return '';
         if (tier === 'standard') {
           return `<span title="Standard Verified Account (ID & Selfie Verified)" class="inline-flex items-center justify-center ${dim} rounded-full bg-[#2255D6] text-white shrink-0 shadow-xs">
             <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
@@ -3192,6 +3289,16 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           </span>`;
         }
         return '';
+      }
+
+      function getVEISVerificationStatus(userId) {
+        if (!userId) return '';
+        if (state.currentUser?.id === userId) return state.currentUser.verificationStatus || '';
+        return (state.realUsers || []).find(member => member.id === userId)?.verificationStatus || '';
+      }
+
+      function renderVerifiedMemberBadge(userId, tier, size = 'sm') {
+        return renderSubscriptionBadge(tier, size, getVEISVerificationStatus(userId));
       }
 
       function getSubscriptionLabel(tier) {
@@ -3436,7 +3543,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             ${renderAvatar(state.currentUser, 'w-8 h-8 text-xs')}
             <span class="hidden md:inline-flex items-center gap-1.5 text-sm font-semibold text-[#0F172A]">
               <span>${escapeHtml(state.currentUser.name)}</span>
-              ${renderSubscriptionBadge(state.currentUser.subscription)}
+              ${renderSubscriptionBadge(state.currentUser.subscription, 'sm', state.currentUser.verificationStatus)}
               ${isCurrentUserApprovedMentor() ? renderMentorPill() : ''}
               ${isUserAdmin() ? renderAdminPill() : ''}
             </span>
@@ -3550,7 +3657,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                 <div class="min-w-0 flex-1">
                   <button type="button" data-action="view-member" data-id="${escapeHtml(post.authorId)}" class="flex flex-wrap items-center gap-1.5 text-left group max-w-full">
                     <span class="text-sm font-bold text-[#0F172A] group-hover:text-[#2255D6] transition">${escapeHtml(post.authorName)}</span>
-                    ${renderSubscriptionBadge(post.authorId === state.currentUser?.id ? state.currentUser.subscription : post.authorSubscription)}
+                    ${renderVerifiedMemberBadge(post.authorId, post.authorSubscription)}
                     ${isAuthorMentor ? renderMentorPill() : ''}
                     ${post.isBot ? renderBotPill() : ''}
                     ${isAuthorAdmin ? renderAdminPill() : ''}
@@ -3703,7 +3810,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             <div class="flex items-center gap-2 mt-2">
               <div class="w-6 h-6 rounded-full bg-[#2255D6] text-white text-[10px] font-bold flex items-center justify-center">${escapeHtml(webinar.hostInitials)}</div>
               <span class="text-xs font-semibold text-[#334155]">Speaker: ${escapeHtml(webinar.hostName)}</span>
-              ${renderSubscriptionBadge(webinar.hostSubscription)}
+              ${renderVerifiedMemberBadge(webinar.hostId, webinar.hostSubscription)}
             </div>
 
             <p class="text-xs sm:text-sm text-[#475569] mt-3 leading-relaxed">${escapeHtml(webinar.description)}</p>
@@ -3786,7 +3893,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                     <div>
                       <div class="flex items-center gap-1">
                         <span class="text-xs font-extrabold">${escapeHtml(webinar.hostName)}</span>
-                        ${renderSubscriptionBadge(webinar.hostSubscription)}
+                        ${renderVerifiedMemberBadge(webinar.hostId, webinar.hostSubscription)}
                       </div>
                       <p class="text-[10px] text-blue-200 font-semibold">Presenting Live • Slide Left/Right for Next Session</p>
                     </div>
@@ -4374,7 +4481,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                 <div>
                   <div class="flex flex-wrap items-center gap-2">
                     <h1 class="text-xl sm:text-2xl font-extrabold text-[#0F172A] leading-tight">${escapeHtml(person.name)}</h1>
-                    ${renderSubscriptionBadge(person.subscription, 'lg')}
+                    ${renderSubscriptionBadge(person.subscription, 'lg', person.verificationStatus)}
                     ${personIsMentor ? renderMentorPill('lg') : ''}
                     ${person.isBot ? renderBotPill() : ''}
                     ${personIsAdmin ? renderAdminPill() : ''}
@@ -4793,7 +4900,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   <button type="button" data-action="view-member" data-id="${escapeHtml(m.id)}" class="text-base font-bold text-[#0F172A] hover:text-[#2255D6] truncate">
                     ${escapeHtml(m.name)}
                   </button>
-                  ${renderSubscriptionBadge(m.subscription)}
+                  ${renderSubscriptionBadge(m.subscription, 'sm', m.verificationStatus)}
                   ${isPersonApprovedMentor(m) ? renderMentorPill() : ''}
                   ${m.isBot ? renderBotPill() : ''}
                   ${m.is_admin ? renderAdminPill() : ''}
@@ -5880,7 +5987,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                     <p class="text-base font-extrabold text-emerald-600 mt-0.5">+${earnedBal.toLocaleString()} VC</p>
                   </div>
                   <div class="p-3 rounded-xl bg-[#F8FAFC] border border-[#E6ECF5]">
-                    <p class="text-[11px] font-semibold text-[#64748B]">Purchased Top-Ups</p>
+                    <p class="text-[11px] font-semibold text-[#64748B]">Non-Promotional Spendable</p>
                     <p class="text-base font-extrabold text-[#2255D6] mt-0.5">+${purchasedBal.toLocaleString()} VC</p>
                   </div>
                   <div class="p-3 rounded-xl bg-[#F8FAFC] border border-[#E6ECF5]">
@@ -6423,7 +6530,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                       <h2 class="text-base font-extrabold text-[#0F172A] mt-3">${escapeHtml(art.title)}</h2>
                       <p class="text-xs text-[#64748B] mt-1 flex flex-wrap items-center gap-1.5">
                         <span>By <strong class="text-[#0F172A]">${escapeHtml(art.author)}</strong></span>
-                        ${renderSubscriptionBadge(art.authorSubscription)}
+                        ${renderVerifiedMemberBadge(art.authorId, art.authorSubscription)}
                         ${art.isApprovedMentor ? renderMentorPill() : ''}
                       </p>
                       <p class="text-xs sm:text-sm text-[#475569] mt-3 leading-relaxed">${escapeHtml(art.summary)}</p>
@@ -6466,11 +6573,13 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
 
         if (route === 'capital') {
           const businessPlans = state.businessPlans || [];
+          const canBrowseInvestorPlans = !!(state.currentUser?.isApprovedInvestor || isUserAdmin());
           return `
             <div class="space-y-5">
               <div>
                 <h1 class="text-2xl font-extrabold text-[#0F172A]">Published Business Plans</h1>
-                <p class="text-sm text-[#64748B] mt-1 max-w-3xl">Discover business, NGO and donation pitches published on VEIS member profiles. Open a pitch to review its video or business plan document.</p>
+                <p class="text-sm text-[#64748B] mt-1 max-w-3xl">Discover business, NGO and donation pitches published on VEIS member profiles. Business plan documents are available only to their owners, VEIS administrators and approved investors.</p>
+                ${!canBrowseInvestorPlans ? '<p class="mt-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Investor access is required to discover other members’ Business Plans. Your own published plans remain available to you.</p>' : ''}
               </div>
               ${businessPlans.length ? `
                 <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -6563,7 +6672,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                           <h3 class="text-base font-extrabold text-[#0F172A] mt-3">${escapeHtml(mp.title)}</h3>
                           <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
                             <span class="text-xs text-[#64748B]">By <strong class="text-[#0F172A]">${escapeHtml(mp.authorName)}</strong></span>
-                            ${renderSubscriptionBadge(mp.authorSubscription)}
+                            ${renderVerifiedMemberBadge(mp.authorId, mp.authorSubscription)}
                             ${renderMentorPill()}
                           </div>
                           ${mp.schedule ? `<p class="text-[11px] font-semibold text-emerald-700 mt-1.5">📅 ${escapeHtml(mp.schedule)}</p>` : ''}
@@ -6591,7 +6700,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                           <div class="min-w-0">
                             <div class="flex flex-wrap items-center gap-1.5">
                               <button type="button" data-action="view-member" data-id="${escapeHtml(m.id)}" class="text-sm font-bold text-[#0F172A] hover:text-[#2255D6]">${escapeHtml(m.name)}</button>
-                              ${renderSubscriptionBadge(m.subscription)}
+                              ${renderSubscriptionBadge(m.subscription, 'sm', m.verificationStatus)}
                               ${renderMentorPill()}
                             </div>
                             <p class="text-xs text-[#64748B]">${escapeHtml(m.mentorSpecialty || m.role)}</p>
@@ -7021,7 +7130,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                             <div class="flex items-center justify-between gap-2">
                               <div class="flex items-center gap-1 min-w-0">
                                 <p class="text-sm font-bold text-[#0F172A] truncate">${escapeHtml(c.partnerName)}</p>
-                                ${renderSubscriptionBadge(c.partnerSubscription)}
+                                ${renderVerifiedMemberBadge(c.partnerId || c.partnerUserId, c.partnerSubscription)}
                               </div>
                               ${lastMsg ? `<span class="text-[10px] text-[#64748B] shrink-0">${escapeHtml(lastMsg.time)}</span>` : ''}
                               ${getUnreadDirectMessageCount(c) > 0 ? '<span class="w-2.5 h-2.5 rounded-full bg-[#2255D6] shrink-0" title="Unread messages"></span>' : ''}
@@ -7072,7 +7181,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                         <div class="min-w-0">
                           <div class="flex items-center gap-1.5">
                             <p class="text-sm sm:text-base font-extrabold text-white group-hover:text-cyan-200 truncate">${escapeHtml(activeChat.partnerName)}</p>
-                            ${renderSubscriptionBadge(activeChat.partnerSubscription)}
+                            ${renderVerifiedMemberBadge(activeChat.partnerId || activeChat.partnerUserId, activeChat.partnerSubscription)}
                           </div>
                           <p class="text-[11px] text-emerald-600 font-semibold truncate">● Active now • ${escapeHtml(activeChat.partnerRole || 'VEIS Founder')}</p>
                         </div>
@@ -7257,7 +7366,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                       <div>
                         <div class="flex items-center gap-1.5">
                           <p class="text-sm font-bold text-[#0F172A]">${escapeHtml(m.name)}</p>
-                          ${renderSubscriptionBadge(m.subscription)}
+                          ${renderSubscriptionBadge(m.subscription, 'sm', m.verificationStatus)}
                           ${isPersonApprovedMentor(m) ? renderMentorPill() : ''}
                           ${m.isBot ? renderBotPill() : ''}
                         </div>
@@ -7719,8 +7828,8 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   <label class="block text-xs font-bold text-[#334155] mb-1">Account Tier</label>
                   <select id="authTier" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm font-semibold">
                     <option value="free">Free Account</option>
-                    <option value="standard">Standard Account (Blue Verified Badge)</option>
-                    <option value="business">Business Account (Green Verified Badge)</option>
+                    <option value="standard">Standard Account (Blue badge after approval)</option>
+                    <option value="business">Business Account (Green badge after approval)</option>
                     <option value="corporate">Corporate Account (Gold Corporate Status) — R400/month</option>
                   </select>
                   <p class="mt-1 text-[11px] text-[#64748B]">Every new member receives 10 promotional V-Coins. Purchases and withdrawals are currently disabled.</p>
@@ -7983,7 +8092,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               <div id="documentBusinessPlanFields" class="hidden">
                 <label class="block text-xs font-bold text-[#334155] mb-1">Upload Business Plan Document *</label>
                 <input id="businessPlanDocumentInput" type="file" accept=".pdf,.doc,.docx,.ppt,.pptx" class="w-full text-xs" />
-                <p class="text-[11px] text-[#64748B] mt-1">PDF, Word or PowerPoint document. Maximum file size: 2 MB for this in-browser version.</p>
+                <p class="text-[11px] text-[#64748B] mt-1">PDF, Word or PowerPoint document. Maximum file size: 10 MB. Business Plan files are stored privately.</p>
               </div>
               <div class="flex flex-wrap justify-end gap-2 pt-2">
                 <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E2E8F0] text-xs font-bold">Cancel</button>
@@ -8004,9 +8113,12 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         });
       }
 
-      function showBusinessPlanDetails(planId) {
+      async function showBusinessPlanDetails(planId) {
         const plan = (state.businessPlans || []).find(p => p.id === planId);
-        if (!plan) return;
+        if (!plan) {
+          showToast('This Business Plan is not available to your account. Investor access may be required.');
+          return;
+        }
         const isDocument = plan.planType === 'document';
         const videoUrl = (plan.videoUrl || '').trim();
         const safeVideoUrl = /^https?:\/\//i.test(videoUrl) ? videoUrl : '';
@@ -8015,6 +8127,19 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         const videoEmbed = youtubeMatch
           ? `https://www.youtube-nocookie.com/embed/${youtubeMatch[1]}`
           : (vimeoMatch ? `https://player.vimeo.com/video/${vimeoMatch[1]}` : '');
+        let signedDocumentUrl = '';
+        if (isDocument && plan.documentPath) {
+          if (!supabaseClient) { showToast('The secure document service is unavailable.'); return; }
+          const { data, error } = await supabaseClient.storage
+            .from('veis-business-plan-documents')
+            .createSignedUrl(plan.documentPath, 300);
+          if (error) {
+            console.error('VEIS Business Plan document access denied:', error);
+            showToast('VEIS could not authorize access to this document. Investor approval may be required.');
+            return;
+          }
+          signedDocumentUrl = data?.signedUrl || '';
+        }
         openModal(`
           <div>
             <div class="flex items-start justify-between gap-3 mb-4">
@@ -8033,17 +8158,17 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               <p class="text-sm text-slate-700 mt-1 whitespace-pre-wrap">${escapeHtml(plan.summary)}</p>
             </div>
             ${plan.fundingAsk ? `<p class="text-xs text-slate-700 mb-3"><strong>Funding / support sought:</strong> ${escapeHtml(plan.fundingAsk)}</p>` : ''}
-            ${isDocument && plan.documentDataUrl ? `
+            ${isDocument && signedDocumentUrl ? `
               <div class="rounded-xl border border-slate-200 p-4">
                 <p class="text-sm font-bold text-slate-800">Business Plan Document</p>
                 <p class="text-xs text-slate-500 mt-1">${escapeHtml(plan.documentName || 'Uploaded document')}</p>
-                <a href="${plan.documentDataUrl}" download="${escapeHtml(plan.documentName || 'Business-Plan')}" class="inline-flex mt-3 rounded-lg bg-[#2255D6] px-4 py-2 text-xs font-bold text-white">Download / Open Document</a>
+                <a href="${escapeHtml(signedDocumentUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex mt-3 rounded-lg bg-[#2255D6] px-4 py-2 text-xs font-bold text-white">Open Secure Document</a>
               </div>
             ` : videoEmbed ? `
               <div class="aspect-video rounded-xl overflow-hidden bg-black"><iframe src="${videoEmbed}" title="Business plan video" class="w-full h-full" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>
             ` : safeVideoUrl ? `
               <a href="${escapeHtml(safeVideoUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex rounded-lg bg-[#2255D6] px-4 py-2 text-xs font-bold text-white">Watch Video Business Plan</a>
-            ` : `<p class="text-sm text-amber-700">The video for this pitch is not available in this browser copy.</p>`}
+            ` : `<p class="text-sm text-amber-700">The business plan document or video is not available.</p>`}
             <div class="mt-4 pt-3 border-t border-slate-200 flex justify-between items-center gap-3">
               <span class="text-xs text-slate-500">Published by ${escapeHtml(plan.authorName)}</span>
               <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Close</button>
@@ -8731,7 +8856,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             <div class="flex items-center justify-between">
               <div>
                 <h2 class="text-lg font-extrabold text-[#0F172A]">Account Tier & Identity Verification</h2>
-                <p class="text-xs text-[#64748B]">Verify your identity and business to activate your selected account tier. Membership fees are paid from the Wallet.</p>
+                <p class="text-xs text-[#64748B]">Submit your identity and business documents for VEIS review. Your current tier stays active until documents are approved and membership payment is confirmed.</p>
               </div>
               <button type="button" data-action="close-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">✕</button>
             </div>
@@ -8751,7 +8876,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   <div>
                     <div class="flex items-center gap-1.5">
                       <p class="text-sm font-extrabold text-[#0F172A]">Standard Account • 5,000 V-Coins / R50 monthly</p>
-                      ${renderSubscriptionBadge('standard')}
+                      ${renderSubscriptionBadge('standard', 'sm', 'Standard Verified')}
                     </div>
                     <p class="text-xs text-[#64748B]">Blue verified badge • Requires Government ID + Live Selfie verification.</p>
                   </div>
@@ -8762,7 +8887,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   <div>
                     <div class="flex items-center gap-1.5">
                       <p class="text-sm font-extrabold text-[#0F172A]">Business Account • 10,000 V-Coins / R100 monthly</p>
-                      ${renderSubscriptionBadge('business')}
+                      ${renderSubscriptionBadge('business', 'sm', 'Business Verified')}
                     </div>
                     <p class="text-xs text-[#64748B]">Green business verified badge • Requires ID + CIPC Business Registration + Live Selfie.</p>
                   </div>
@@ -8789,7 +8914,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
 
               <div class="flex justify-end gap-2">
                 <button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border border-[#E2E8F0] text-xs font-bold">Cancel</button>
-                <button type="submit" class="px-5 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Activate Plan & Badge</button>
+                <button type="submit" class="px-5 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Submit for Verification</button>
               </div>
             </form>
           </div>
@@ -9576,7 +9701,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           const id = actionTarget.getAttribute('data-id');
           state.businessLoans = (state.businessLoans || []).filter(x => x.id !== id); saveState(); renderApp(); showToast('Business loan listing deleted.');
         } else if (action === 'pay-mentor-membership') {
-          activateMentorMembership();
+          await activateMentorMembership();
         } else if (action === 'open-publish-business-plan') {
           showPublishBusinessPlanModal();
         } else if (action === 'read-business-plan') {
@@ -9584,10 +9709,28 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         } else if (action === 'delete-business-plan') {
           const id = actionTarget.getAttribute('data-id');
           const plan = (state.businessPlans || []).find(p => p.id === id);
-          if (!plan || (!isUserAdmin() && plan.authorId !== state.currentUser?.id)) return;
+          if (!plan || (!isUserAdmin() && plan.authorId !== state.currentUser?.id) || !supabaseClient) return;
           if (!confirm('Delete this Business Plan listing?')) return;
-          state.businessPlans = state.businessPlans.filter(p => p.id !== id);
-          saveState(); renderApp(); showToast('Business Plan listing deleted.');
+          try {
+            const { data: deletedRows, error: deleteError } = await supabaseClient
+              .from('veis_business_plans')
+              .delete()
+              .eq('id', id)
+              .select('id');
+            if (deleteError) throw deleteError;
+            if (!deletedRows?.length) throw new Error('VEIS did not confirm deletion of this Business Plan.');
+            if (plan.documentPath) {
+              const { error: storageError } = await supabaseClient.storage
+                .from('veis-business-plan-documents')
+                .remove([plan.documentPath]);
+              if (storageError) console.warn('Business Plan document cleanup warning:', storageError.message);
+            }
+            state.businessPlans = state.businessPlans.filter(p => p.id !== id);
+            saveState(); renderApp(); showToast('Business Plan deleted from VEIS.');
+          } catch (error) {
+            console.error('VEIS Business Plan delete failed:', error);
+            showToast(error?.message || 'Could not delete this Business Plan.');
+          }
         } else if (action === 'open-publish-wisdom') {
           showPublishWisdomModal();
         } else if (action === 'open-publish-mentorship') {
@@ -9747,7 +9890,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               showAuthModal('login');
               return;
             }
-            if (!deductVCoinCost(coins)) {
+            if (!(await deductVCoinCost(coins, { reason: 'Webinar reaction gift: ' + emoji }))) {
               showToast(`Not enough V-Coins (${coins} VC needed). Top up in Wallet!`);
               return;
             }
@@ -9885,7 +10028,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           const gift = (state.vCoinConfig?.gifts || []).find(g => g.id === giftId);
           if (!gift) return;
           const cost = Number(gift.coins || 0);
-          if (!deductVCoinCost(cost)) {
+          if (!(await deductVCoinCost(cost, { reason: 'Broadcast gift: ' + gift.name }))) {
             showToast(`Not enough V-Coins (${cost.toLocaleString()} VC needed). Top up in Wallet!`);
             return;
           }
@@ -9960,31 +10103,9 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           showToast('V-Coin purchases are disabled until the VEIS payment gateway is connected.');
           return;
         } else if (action === 'spend-vcoin-upgrade') {
-          if (!state.currentUser) {
-            showAuthModal('login');
-            return;
-          }
-          const upgId = actionTarget.getAttribute('data-upg-id');
-          const upg = (state.vCoinConfig?.upgrades || []).find(u => u.id === upgId);
-          if (!upg) return;
-          const cost = Number(upg.coins || 0);
-          if (!deductVCoinCost(cost)) {
-            showToast(`Insufficient V-Coins (${cost.toLocaleString()} VC required). Buy a package in Wallet first.`);
-            return;
-          }
-          state.currentUser.subscription = upg.tier;
-          recordLedgerEntry({
-            type: 'spend-upgrade',
-            category: 'In-App Spend',
-            label: `Account Upgrade: ${upg.name}`,
-            amount: cost,
-            direction: 'out',
-            withdrawable: false,
-            status: 'Activated'
-          });
-          saveState();
-          renderApp();
-          showToast(`Upgraded to ${upg.name} using ${cost.toLocaleString()} V-Coins!`);
+          showToast('Account tiers cannot be purchased or self-assigned in the browser. Submit the required documents under Settings → Account Tier & Verification; VEIS activates the tier after approval and payment confirmation.');
+          showSubscriptionModal();
+          return;
         } else if (action === 'spend-vcoin-ad') {
           if (!state.currentUser) {
             showAuthModal('login');
@@ -9994,7 +10115,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           const ad = (state.vCoinConfig?.adPackages || []).find(a => a.id === adId);
           if (!ad) return;
           const cost = Number(ad.coins || 0);
-          if (!deductVCoinCost(cost, { allowPromotional: true })) {
+          if (!(await deductVCoinCost(cost, { allowPromotional: true, reason: 'Advertising campaign: ' + ad.name }))) {
             showToast(`Insufficient V-Coins (${cost.toLocaleString()} VC required). Buy a package in Wallet first.`);
             return;
           }
@@ -10015,14 +10136,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             withdrawable: false,
             status: 'Active'
           });
-          if (supabaseClient && state.currentUser) {
-            supabaseClient.from('wallets').upsert({
-              user_id: state.currentUser.id,
-              v_coins: syncTotalVCoinBalance(),
-              balance: syncTotalVCoinBalance(),
-              promotional_balance: Number(state.vCoinPromotional || 0)
-            }).then(() => {}).catch(() => {});
-          }
           saveState();
           renderApp();
           showToast(`Launched ${ad.name} using ${cost.toLocaleString()} V-Coins!`);
@@ -10177,7 +10290,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           const post = state.posts.find(p => p.id === id);
           if (!post || !state.currentUser || post.authorId !== state.currentUser.id) { showToast('Only the post owner can boost this post.'); return; }
           const cost = 150;
-          if (!deductVCoinCost(cost)) { showToast('Post boosting costs 150 V-Coins (R1.50) for 3 days. Please check your wallet balance.'); return; }
+          if (!(await deductVCoinCost(cost, { allowPromotional: true, reason: 'Post Visibility Boost (3 Days)' }))) { showToast(state.lastVcoinSpendError || 'Post boosting costs 150 V-Coins (R1.50) for 3 days. Please check your wallet balance.'); return; }
           post.isPromoted = true;
           post.isSponsored = true;
           post.isBoosted = true;
@@ -10776,7 +10889,8 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             const fullName = document.getElementById('authFullName')?.value.trim() || 'Entrepreneur';
             const role = document.getElementById('authRole')?.value.trim() || 'Founder';
             const venture = document.getElementById('authVenture')?.value.trim() || 'VEIS Member';
-            const tier = isDesignatedAdmin ? 'business' : (document.getElementById('authTier')?.value || 'free');
+            const requestedTier = isDesignatedAdmin ? 'business' : (document.getElementById('authTier')?.value || 'free');
+            const tier = requestedTier === 'corporate' ? 'corporate' : 'free';
             const corporateBusinessName = (document.getElementById('authCorporateBusinessName')?.value || '').trim();
             const corporateBusinessLocation = (document.getElementById('authCorporateBusinessLocation')?.value || '').trim();
             if (tier === 'corporate' && (!corporateBusinessName || !corporateBusinessLocation)) {
@@ -10795,7 +10909,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   email,
                   password,
                   options: { data: {
-                    full_name: fullName, role, venture, subscription: tier,
+                    full_name: fullName, role, venture, subscription: tier, requested_subscription: requestedTier,
                     ...(tier === 'corporate' ? {
                       corporate_business_name: corporateBusinessName,
                       corporate_business_location: corporateBusinessLocation
@@ -10830,12 +10944,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   professional_identities: [],
                   onboarding_version: 0
                 });
-                await supabaseClient.from('wallets').upsert({
-                  user_id: userId,
-                  v_coins: 0,
-                  balance: 0,
-                  promotional_balance: 0
-                }, { onConflict: 'user_id', ignoreDuplicates: true });
               } catch (err) {}
             }
 
@@ -10879,7 +10987,9 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             startVEISLiveSessionSync();
             closeModal();
             renderApp();
-            showToast(`Welcome ${fullName}! 10 promotional V-Coins have been added to your E-Wallet.`);
+            showToast(requestedTier === 'standard' || requestedTier === 'business'
+              ? 'Welcome ' + fullName + '! Your account starts as Free. Submit your identity documents under Settings → Account Tier & Verification; the selected tier activates only after VEIS approval and payment confirmation.'
+              : 'Welcome ' + fullName + '! 10 promotional V-Coins have been added to your E-Wallet.');
             showVEISOnboardingModal(true);
           } else {
             let userId = 'user-' + Date.now();
@@ -10893,6 +11003,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             let resolvedIsAdmin = isDesignatedAdmin;
             let resolvedIsMentor = isDesignatedAdmin;
             let resolvedMentorSpec = isDesignatedAdmin ? 'Platform Strategy & Executive Mentorship' : '';
+            let resolvedVerificationStatus = 'Standard Member';
 
             if (supabaseClient) {
               try {
@@ -10932,19 +11043,18 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                     resolvedIsAdmin = !!(prof.is_admin || isDesignatedAdmin);
                     resolvedIsMentor = !!(prof.is_approved_mentor || prof.is_admin || isDesignatedAdmin);
                     resolvedMentorSpec = prof.mentor_specialty || resolvedMentorSpec;
+                    resolvedVerificationStatus = prof.verification_status || 'Standard Member';
                   }
                   const { data: wal } = await supabaseClient.from('wallets').select('v_coins, balance, total_earned, total_withdrawn, promotional_balance').eq('user_id', userId).maybeSingle();
                   if (wal) {
                     const dbEarned = Number(wal.total_earned || 0);
                     const dbWithdrawn = Number(wal.total_withdrawn || 0);
                     const dbPromotional = Number(wal.promotional_balance || 0);
-                    const dbBal = Number(wal.balance ?? wal.v_coins ?? 0);
-                    state.vCoinEarned = Math.max(state.vCoinEarned, dbEarned);
-                    state.vCoinWithdrawn = Math.max(state.vCoinWithdrawn, dbWithdrawn);
-                    state.vCoinPromotional = Math.max(Number(state.vCoinPromotional || 0), dbPromotional);
-                    if (dbBal > syncTotalVCoinBalance()) {
-                      state.vCoinPurchased = Math.max(0, Number((dbBal - getWithdrawableVCoinBalance() - state.vCoinPromotional).toFixed(2)));
-                    }
+                    const dbBal = Number(wal.v_coins || 0);
+                    state.vCoinEarned = dbEarned;
+                    state.vCoinWithdrawn = dbWithdrawn;
+                    state.vCoinPromotional = dbPromotional;
+                    state.vCoinPurchased = Math.max(0, Number((dbBal - getWithdrawableVCoinBalance() - dbPromotional).toFixed(2)));
                     syncTotalVCoinBalance();
                   }
                 }
@@ -10980,7 +11090,8 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               is_admin: resolvedIsAdmin,
               isApprovedMentor: resolvedIsMentor,
               mentorSpecialty: resolvedMentorSpec,
-              verificationStatus: resolvedTier === 'business' ? 'Business Verified' : (resolvedTier === 'standard' ? 'Standard Verified' : 'Standard Member'),
+              verificationStatus: resolvedVerificationStatus,
+              isApprovedInvestor: !!prof?.is_approved_investor,
               avatarUrl: resolvedAvatar,
               coverUrl: '',
               birthday: '',
@@ -11098,7 +11209,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           let uploadedObjectPath = '';
           let insertedPostId = '';
           let mediaUrl = urlInput;
-          let coinStateBeforeSpend = null;
           let sponsoredCoinsDeducted = false;
 
           try {
@@ -11171,23 +11281,10 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               insertedPostId = data?.id || '';
             }
 
-            // Preserve the existing V-Coin spend rules. A sponsored post can use
-            // purchased/earned coins as before; promotional signup coins are not
-            // made spendable here. No purchase or withdrawal functionality is enabled.
-            if (isSponsored) {
-              coinStateBeforeSpend = {
-                vCoinBalance: state.vCoinBalance,
-                vCoinPurchased: state.vCoinPurchased,
-                vCoinPromotional: state.vCoinPromotional,
-                vCoinEarned: state.vCoinEarned,
-                vCoinWithdrawn: state.vCoinWithdrawn,
-                vCoinSpent: state.vCoinSpent,
-                walletTransactions: Array.isArray(state.walletTransactions)
-                  ? state.walletTransactions.map(tx => ({ ...tx }))
-                  : state.walletTransactions
-              };
-            }
-            if (isSponsored && !deductVCoinCost(sponsoredCost)) {
+            // Sponsored advertising may use purchased, earned or promotional
+            // advertising coins. Promotional coins remain unavailable for gifts,
+            // memberships and business-plan publishing. Purchases/withdrawals stay disabled.
+            if (isSponsored && !(await deductVCoinCost(sponsoredCost, { allowPromotional: true, reason: 'Sponsored Community Post (3 Days)' }))) {
               if (insertedPostId && supabaseClient) {
                 await supabaseClient.from('posts').delete().eq('id', insertedPostId);
                 insertedPostId = '';
@@ -11273,19 +11370,10 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           } catch (error) {
             console.error('VEIS post publishing failed:', error);
 
-            // If publishing fails after a sponsored-post deduction, restore the
-            // exact pre-publish wallet values and transaction list.
-            if (sponsoredCoinsDeducted && coinStateBeforeSpend) {
-              Object.assign(state, {
-                vCoinBalance: coinStateBeforeSpend.vCoinBalance,
-                vCoinPurchased: coinStateBeforeSpend.vCoinPurchased,
-                vCoinPromotional: coinStateBeforeSpend.vCoinPromotional,
-                vCoinEarned: coinStateBeforeSpend.vCoinEarned,
-                vCoinWithdrawn: coinStateBeforeSpend.vCoinWithdrawn,
-                vCoinSpent: coinStateBeforeSpend.vCoinSpent,
-                walletTransactions: coinStateBeforeSpend.walletTransactions
-              });
-              saveState();
+            // Reflect the real server-side wallet result. Refunds are restricted
+            // to VEIS administration so members cannot reverse successful spends.
+            if (sponsoredCoinsDeducted) {
+              await syncWithSupabase();
             }
 
             // If the database insert failed after a Storage upload, remove the
@@ -11304,7 +11392,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               if (postCleanupError) console.warn('Failed post cleanup warning:', postCleanupError.message);
             }
 
-            showToast(error?.message || 'Could not publish your post. Please try again.');
+            showToast((error?.message || 'Could not publish your post. Please try again.') + (sponsoredCoinsDeducted ? ' The V-Coin charge is recorded; VEIS administration can review a reversal.' : ''));
             if (submitButton) {
               submitButton.disabled = false;
               submitButton.textContent = submitButton.dataset.originalText || 'Publish';
@@ -11372,6 +11460,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         if (e.target.id === 'publishBusinessPlanForm') {
           e.preventDefault();
           if (!state.currentUser) { showAuthModal('login'); return; }
+          if (!supabaseClient) { showToast('The VEIS database is unavailable. Your Business Plan has not been published.'); return; }
           const planType = document.getElementById('businessPlanTypeInput')?.value || 'visual';
           const pitchCategory = document.getElementById('businessPlanCategoryInput')?.value || 'Business';
           const title = document.getElementById('businessPlanTitleInput')?.value.trim() || '';
@@ -11381,62 +11470,68 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           const summary = document.getElementById('businessPlanSummaryInput')?.value.trim() || '';
           const documentFile = document.getElementById('businessPlanDocumentInput')?.files?.[0] || null;
           const videoUrl = document.getElementById('businessPlanVideoUrlInput')?.value.trim() || '';
-          if (!title || !businessName || !summary) return;
+          if (!title || !businessName || !summary) { showToast('Enter a title, business name and summary.'); return; }
           if (planType === 'visual' && !videoUrl) { showToast('Please add the video link for your Visual Business Plan.'); return; }
           if (planType === 'document' && !documentFile) { showToast('Please choose a business plan document to upload.'); return; }
-          if (documentFile && documentFile.size > 2 * 1024 * 1024) { showToast('The document is larger than 2 MB. Please upload a smaller file.'); return; }
-          let documentDataUrl = '';
-          if (planType === 'document' && documentFile) {
-            try {
-              documentDataUrl = await new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result || ''));
-                reader.onerror = () => reject(new Error('Could not read the selected document.'));
-                reader.readAsDataURL(documentFile);
-              });
-            } catch (err) {
-              showToast('The selected document could not be read. Please try again.');
-              return;
-            }
-          }
-          if (videoUrl && !/^https?:\/\//i.test(videoUrl)) { showToast('Please enter a valid video link beginning with https://'); return; }
-          if (!deductVCoinCost(BUSINESS_PLAN_PUBLISH_FEE)) {
-            showToast(`Publishing a Business Plan costs ${BUSINESS_PLAN_PUBLISH_FEE} V-Coins. Please top up your wallet.`);
+          const allowedPlanTypes = [
+            'application/pdf','application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-powerpoint',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+          ];
+          if (documentFile && (!allowedPlanTypes.includes(documentFile.type) || documentFile.size > 10 * 1024 * 1024)) {
+            showToast('Choose a PDF, Word or PowerPoint document no larger than 10 MB.');
             return;
           }
-          if (!Array.isArray(state.businessPlans)) state.businessPlans = [];
-          const newPlan = {
-            id: 'bplan-' + Date.now(),
-            authorId: state.currentUser.id,
-            authorName: state.currentUser.name || 'VEIS Member',
-            planType,
-            pitchCategory,
-            title,
-            businessName,
-            industry,
-            fundingAsk,
-            summary,
-            videoUrl: planType === 'visual' ? videoUrl : '',
-            documentName: documentFile?.name || '',
-            documentType: documentFile?.type || '',
-            documentDataUrl,
-            date: 'Just now',
-            publishedAt: new Date().toISOString()
-          };
-          state.businessPlans.unshift(newPlan);
-          recordLedgerEntry({
-            type: 'business-plan-publish',
-            category: 'Publishing',
-            label: `Business Plan published: ${title}`,
-            amount: BUSINESS_PLAN_PUBLISH_FEE,
-            direction: 'out',
-            withdrawable: false,
-            status: 'Published'
-          });
-          saveState();
-          closeModal();
-          renderApp();
-          showToast('Your Business Plan has been published for investors to discover.');
+          if (videoUrl && !/^https?:\/\//i.test(videoUrl)) { showToast('Please enter a valid video link beginning with https://'); return; }
+
+          const submitButton = e.target.querySelector('button[type="submit"]');
+          if (submitButton) { submitButton.disabled = true; submitButton.textContent = 'Publishing securely…'; }
+          let uploadedDocumentPath = null;
+          try {
+            if (planType === 'document' && documentFile) {
+              const ext = String(documentFile.name || '').split('.').pop().toLowerCase().replace(/[^a-z0-9]/g,'') || 'pdf';
+              const uniqueId = window.crypto?.randomUUID ? window.crypto.randomUUID() : (Date.now() + '-' + Math.random().toString(36).slice(2));
+              uploadedDocumentPath = state.currentUser.id + '/' + uniqueId + '.' + ext;
+              const { error: uploadError } = await supabaseClient.storage
+                .from('veis-business-plan-documents')
+                .upload(uploadedDocumentPath, documentFile, {
+                  upsert: false,
+                  contentType: documentFile.type,
+                  cacheControl: '3600'
+                });
+              if (uploadError) throw uploadError;
+            }
+
+            const { data: publishedPlan, error: publishError } = await supabaseClient.rpc('veis_publish_business_plan', {
+              p_plan_type: planType,
+              p_pitch_category: pitchCategory,
+              p_title: title,
+              p_business_name: businessName,
+              p_industry: industry,
+              p_funding_ask: fundingAsk,
+              p_summary: summary,
+              p_video_url: planType === 'visual' ? videoUrl : null,
+              p_document_path: uploadedDocumentPath,
+              p_document_name: documentFile?.name || null,
+              p_document_mime_type: documentFile?.type || null
+            });
+            if (publishError) throw publishError;
+            await syncWithSupabase();
+            closeModal();
+            renderApp();
+            showToast('Your Business Plan is saved in VEIS and available only to you, VEIS administrators and approved investors. 800 V-Coins were processed by the secure wallet service.');
+          } catch (error) {
+            if (uploadedDocumentPath) {
+              const { error: cleanupError } = await supabaseClient.storage
+                .from('veis-business-plan-documents')
+                .remove([uploadedDocumentPath]);
+              if (cleanupError) console.warn('Business Plan document cleanup warning:', cleanupError.message);
+            }
+            console.error('VEIS Business Plan publish failed:', error);
+            showToast(error?.message || 'Could not publish your Business Plan. No plan should be shown as published.');
+            if (submitButton) { submitButton.disabled = false; submitButton.textContent = 'Pay 800 V-Coins & Publish'; }
+          }
           return;
         }
 
@@ -11745,58 +11840,108 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
 
         if (e.target.id === 'subscriptionVerifyForm') {
           e.preventDefault();
-          if (!state.currentUser) return;
+          if (!state.currentUser || !supabaseClient) {
+            showToast('Please sign in to VEIS before submitting verification.');
+            return;
+          }
           const selected = document.querySelector('input[name="subTier"]:checked')?.value || 'free';
-          const idFile = document.getElementById('kycIdFile')?.files?.[0];
-          const selfieFile = document.getElementById('kycSelfieFile')?.files?.[0];
-          const bizFile = document.getElementById('kycBizFile')?.files?.[0];
-
-          if (selected === 'standard' && (!idFile || !selfieFile)) {
-            showToast('Please attach both ID/Passport and Selfie for Standard verification.');
+          if (selected === 'free') {
+            if (state.currentUser.subscription === 'free') {
+              closeModal();
+              return;
+            }
+            showToast('Please contact VEIS administration to change an already approved account to Free.');
             return;
           }
-          if (selected === 'business' && (!idFile || !selfieFile || !bizFile)) {
-            showToast('Please attach ID, Selfie, and Business Registration (CIPC) for Business verification.');
+          if (!['standard','business'].includes(selected)) {
+            showToast('Choose Standard or Business verification.');
+            return;
+          }
+          if (state.currentUser.verificationRequestStatus === 'pending') {
+            showToast('You already have a verification request awaiting review.');
             return;
           }
 
-          const prevTier = state.currentUser.subscription || 'free';
-          const prevCoins = getTierWelcomeVCoins(prevTier);
-          const nextCoins = getTierWelcomeVCoins(selected);
-          const coinDelta = Math.max(0, nextCoins - prevCoins);
-
-          state.currentUser.subscription = selected;
-          state.currentUser.verificationStatus =
-            selected === 'business' ? 'Business Verified' : (selected === 'standard' ? 'Standard Verified' : 'Standard Member');
-
-          if (coinDelta > 0) {
-            state.vCoinPurchased = Number((Number(state.vCoinPurchased || 0) + coinDelta).toFixed(2));
-            syncTotalVCoinBalance();
-            recordLedgerEntry({
-              type: 'tier-credit',
-              category: 'Tier Allocation',
-              label: `Plan Activation Credit (${selected.toUpperCase()} Account)`,
-              amount: coinDelta,
-              direction: 'in',
-              withdrawable: false,
-              status: 'Credited'
-            });
-            pushWelcomeAndVCoinNotifications(state.currentUser.name, selected, coinDelta);
+          const idFile = document.getElementById('kycIdFile')?.files?.[0] || null;
+          const selfieFile = document.getElementById('kycSelfieFile')?.files?.[0] || null;
+          const bizFile = document.getElementById('kycBizFile')?.files?.[0] || null;
+          if (!idFile || !selfieFile) {
+            showToast('Please attach both ID/Passport and Selfie.');
+            return;
+          }
+          if (selected === 'business' && !bizFile) {
+            showToast('Business verification also requires your CIPC registration document.');
+            return;
+          }
+          const allowedDocs = ['image/jpeg','image/png','image/webp','application/pdf'];
+          const validFile = file => file && allowedDocs.includes(file.type) && file.size <= 10 * 1024 * 1024;
+          if (!validFile(idFile) || !validFile(selfieFile) || (selected === 'business' && !validFile(bizFile))) {
+            showToast('Use JPG, PNG, WebP or PDF files no larger than 10 MB each. Selfies must be an image.');
+            return;
+          }
+          if (!/^image\/(jpeg|png|webp)$/i.test(selfieFile.type)) {
+            showToast('Your selfie must be a JPG, PNG or WebP image.');
+            return;
           }
 
-          if (supabaseClient) {
-            supabaseClient.from('profiles').update({ subscription: selected }).eq('id', state.currentUser.id).then(() => {}).catch(() => {});
-            supabaseClient.from('wallets').upsert({
-              user_id: state.currentUser.id,
-              v_coins: syncTotalVCoinBalance(),
-              balance: syncTotalVCoinBalance()
-            }).then(() => {}).catch(() => {});
-          }
+          const submitButton = e.target.querySelector('button[type="submit"]');
+          if (submitButton) { submitButton.disabled = true; submitButton.textContent = 'Uploading securely…'; }
+          const requestId = window.crypto?.randomUUID ? window.crypto.randomUUID() : (Date.now() + '-' + Math.random().toString(36).slice(2));
+          const uploadedPaths = [];
+          const extensionFor = file => {
+            const ext = String(file.name || '').split('.').pop().toLowerCase().replace(/[^a-z0-9]/g,'');
+            return ext || (file.type === 'application/pdf' ? 'pdf' : 'jpg');
+          };
+          const uploadDocument = async (key, file) => {
+            const path = state.currentUser.id + '/' + requestId + '/' + key + '.' + extensionFor(file);
+            const { error } = await supabaseClient.storage
+              .from('veis-verification-documents')
+              .upload(path, file, { upsert: false, contentType: file.type, cacheControl: '3600' });
+            if (error) throw error;
+            uploadedPaths.push(path);
+            return path;
+          };
 
-          saveState();
-          closeModal();
-          renderApp();
-          showToast(coinDelta > 0 ? `Plan updated! +${coinDelta} V-Coins credited to your E-Wallet.` : 'Plan updated!');
+          try {
+            const idPath = await uploadDocument('identity', idFile);
+            const selfiePath = await uploadDocument('selfie', selfieFile);
+            const businessPath = selected === 'business' ? await uploadDocument('business-registration', bizFile) : null;
+            const { data: requestRow, error: requestError } = await supabaseClient
+              .from('veis_verification_requests')
+              .insert({
+                user_id: state.currentUser.id,
+                requested_tier: selected,
+                status: 'pending',
+                payment_status: 'awaiting_confirmation',
+                fee_vcoins: selected === 'business' ? 10000 : 5000,
+                id_document_path: idPath,
+                selfie_document_path: selfiePath,
+                business_registration_path: businessPath,
+                id_document_name: idFile.name,
+                selfie_document_name: selfieFile.name,
+                business_registration_name: bizFile?.name || null
+              })
+              .select('id,status,payment_status')
+              .single();
+            if (requestError) throw requestError;
+
+            state.currentUser.verificationRequestStatus = requestRow.status;
+            state.currentUser.verificationPaymentStatus = requestRow.payment_status;
+            saveState();
+            closeModal();
+            renderApp();
+            showToast('Your documents were submitted securely. Your current tier and badge have not changed. VEIS must review the documents and confirm payment before activation.');
+          } catch (error) {
+            if (uploadedPaths.length) {
+              const { error: cleanupError } = await supabaseClient.storage
+                .from('veis-verification-documents')
+                .remove(uploadedPaths);
+              if (cleanupError) console.warn('Verification upload cleanup warning:', cleanupError.message);
+            }
+            console.error('VEIS verification submission failed:', error);
+            showToast(error?.message || 'Your verification request could not be submitted. Please try again.');
+            if (submitButton) { submitButton.disabled = false; submitButton.textContent = 'Submit for Verification'; }
+          }
           return;
         }
 
@@ -12114,7 +12259,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         supabaseClient.auth.onAuthStateChange((event, session) => {
           window.setTimeout(async () => {
             if (event === 'SIGNED_OUT' || !session?.user) {
-              state.currentUser = null; state.messages = []; state.activeChatId = ''; state.mobileChatOpen = false;
+              state.currentUser = null; state.businessPlans = []; state.messages = []; state.activeChatId = ''; state.mobileChatOpen = false;
               if (window.__veisOnlineHeartbeatTimer) { clearInterval(window.__veisOnlineHeartbeatTimer); window.__veisOnlineHeartbeatTimer = null; }
               window.__veisFeedbackLoaded = false; window.__veisFeedbackItems = []; window.__veisFeedbackError = '';
               saveState(); if (state.currentRoute === 'feedback') renderApp(); return;
