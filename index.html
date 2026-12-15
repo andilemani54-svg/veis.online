@@ -2998,40 +2998,65 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           startVEISDirectCallRealtime();
           await loadVEISDirectMessages();
 
-          // Get the personalized post order from Supabase.
-// If ranking is unavailable, fall back to newest posts.
-const { data: rankedRows, error: rankingError } = await supabaseClient
-  .rpc('veis_ranked_feed_ids', {
-    p_limit: 50,
-    p_offset: 0
-  });
+          // Get personalized post order from Supabase.
+          // Recent videos are fetched separately so low-ranked videos remain visible.
+          const { data: rankedRows, error: rankingError } = await supabaseClient
+            .rpc('veis_ranked_feed_ids', {
+              p_limit: 50,
+              p_offset: 0
+            });
 
-const rankedPostIds = !rankingError && Array.isArray(rankedRows)
-  ? rankedRows.map(row => row.post_id).filter(Boolean)
-  : [];
+          const rankedPostIds = !rankingError && Array.isArray(rankedRows)
+            ? rankedRows.map(row => row.post_id).filter(Boolean)
+            : [];
 
-let postsQuery = supabaseClient
-  .from('posts')
-  .select('*');
+          // Keep the latest 10 videos in the feed regardless of ranking score.
+          const { data: recentVideoRows, error: recentVideoError } = await supabaseClient
+            .from('posts')
+            .select('id')
+            .eq('media_type', 'video')
+            .order('created_at', { ascending: false })
+            .limit(10);
 
-if (rankedPostIds.length) {
-  postsQuery = postsQuery.in('id', rankedPostIds);
-} else {
-  postsQuery = postsQuery
-    .order('created_at', { ascending: false })
-    .limit(50);
-}
+          if (recentVideoError) {
+            console.warn('VEIS recent videos could not load:', recentVideoError);
+          }
 
-const { data: fetchedDbPosts, error: dbPostsError } = await postsQuery;
+          const recentVideoIds = Array.isArray(recentVideoRows)
+            ? recentVideoRows.map(row => row.id).filter(Boolean)
+            : [];
 
-// Restore the exact ranking order after fetching the posts.
-const dbPosts = rankedPostIds.length && Array.isArray(fetchedDbPosts)
-  ? [...fetchedDbPosts].sort(
-      (a, b) => rankedPostIds.indexOf(a.id) - rankedPostIds.indexOf(b.id)
-    )
-  : fetchedDbPosts;
+          // Prioritize recent videos, then append personalized posts without duplicates.
+          const feedPostIds = [...new Set([...recentVideoIds, ...rankedPostIds])];
 
-if (!dbPostsError && Array.isArray(dbPosts)) {
+          let postsQuery = supabaseClient
+            .from('posts')
+            .select('*');
+
+          if (feedPostIds.length) {
+            postsQuery = postsQuery.in('id', feedPostIds);
+          } else {
+            postsQuery = postsQuery
+              .order('created_at', { ascending: false })
+              .limit(50);
+          }
+
+          const { data: fetchedDbPosts, error: dbPostsError } = await postsQuery;
+
+          // Restore the intended order after fetching the full post records.
+          const feedOrder = new Map(
+            feedPostIds.map((id, index) => [id, index])
+          );
+
+          const dbPosts = feedPostIds.length && Array.isArray(fetchedDbPosts)
+            ? [...fetchedDbPosts].sort(
+                (a, b) =>
+                  (feedOrder.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+                  (feedOrder.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+              )
+            : fetchedDbPosts;
+
+          if (!dbPostsError && Array.isArray(dbPosts)) {
   const mappedPosts = dbPosts.map(p => {
     const existing = state.posts.find(old => old.id === p.id);
     return {
