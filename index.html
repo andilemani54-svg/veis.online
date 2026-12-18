@@ -3488,9 +3488,18 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           `;
         } else {
           footer.innerHTML = `
-            <button type="button" data-action="open-auth" data-mode="login" class="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold bg-[#2255D6] text-white hover:bg-[#1B46B8] transition">
-              <span>Sign In / Create Account</span>
-            </button>
+            <div class="space-y-3">
+              <button type="button" data-action="open-auth" data-mode="login" class="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold bg-[#2255D6] text-white hover:bg-[#1B46B8] transition">
+                <span>Sign In / Create Account</span>
+              </button>
+              <div class="px-1 pt-1 space-y-1.5" aria-label="VEIS information">
+                <p class="px-2 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">VEIS</p>
+                <button type="button" data-action="open-legal" data-doc="terms" class="w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white transition">Terms &amp; Conditions</button>
+                <button type="button" data-action="open-legal" data-doc="privacy" class="w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white transition">Privacy Policy</button>
+                <button type="button" data-action="open-legal" data-doc="guidelines" class="w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white transition">Community Guidelines</button>
+                <button type="button" data-action="open-legal" data-doc="support" class="w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white transition">Contact Us</button>
+              </div>
+            </div>
           `;
         }
       }
@@ -7430,6 +7439,11 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
       }
 
       function renderApp() {
+        // Prevent restored or stale member routes from rendering after a session ends.
+        if (!state.currentUser && state.currentRoute !== 'home') {
+          state.currentRoute = 'home';
+          state.routeParam = null;
+        }
         applyTheme();
         syncTotalVCoinBalance();
         renderSidebar();
@@ -9452,6 +9466,11 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
       }
 
       function navigateTo(route, param = null) {
+        // Public visitors may browse Home. Every other application route requires sign-in.
+        if (!state.currentUser && route !== 'home') {
+          showAuthModal('login');
+          return;
+        }
         if (route === 'home' && state.currentUser?.onboardingCompletedAt) {
           window.__veisDiscoveryPopupPending = true;
         }
