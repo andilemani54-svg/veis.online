@@ -3455,7 +3455,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               ${item.badge ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full ${item.badge === 'V-COINS' ? 'bg-amber-400 text-slate-950' : 'bg-red-500 text-white'} tracking-wide">${item.badge}</span>` : ''}
             </button>
           `;
-        }).join('') + `<button type="button" data-route="business-legends" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.currentRoute === 'business-legends' ? 'bg-[#2255D6] text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Business Legends Studio</span></button>` + (isUserAdmin() ? `<button type="button" data-route="corporate-applications" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.currentRoute === 'corporate-applications' ? 'bg-[#2255D6] text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}"><span class="text-amber-300">◆</span><span>Corporate Applications</span></button>` : '') + installNavHtml + (settingsItem ? `
+        }).join('') + `<button type="button" data-route="business-legends" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.currentRoute === 'business-legends' ? 'bg-[#2255D6] text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}"><svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Business Legends Studio</span></button>` + (isUserAdmin() ? `<button type="button" data-route="corporate-applications" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.currentRoute === 'corporate-applications' ? 'bg-[#2255D6] text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}"><span class="text-amber-300">◆</span><span>Corporate Applications</span></button><button type="button" data-route="information-pages-admin" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${state.currentRoute === 'information-pages-admin' ? 'bg-[#2255D6] text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}"><span class="text-amber-300">✎</span><span>Information Pages</span></button>` : '') + installNavHtml + (settingsItem ? `
           <button type="button" data-route="${settingsItem.route}" class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
             state.currentRoute === settingsItem.route
               ? 'bg-[#2255D6] text-white shadow-sm'
@@ -3494,6 +3494,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               </button>
               <div class="px-1 pt-1 space-y-1.5" aria-label="VEIS information">
                 <p class="px-2 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">VEIS</p>
+                <button type="button" data-action="open-legal" data-doc="about" class="w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white transition">About VEIS</button>
                 <button type="button" data-action="open-legal" data-doc="terms" class="w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white transition">Terms &amp; Conditions</button>
                 <button type="button" data-action="open-legal" data-doc="privacy" class="w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white transition">Privacy Policy</button>
                 <button type="button" data-action="open-legal" data-doc="guidelines" class="w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white transition">Community Guidelines</button>
@@ -7444,6 +7445,10 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           state.currentRoute = 'home';
           state.routeParam = null;
         }
+        if (state.currentRoute === 'information-pages-admin' && !isUserAdmin()) {
+          state.currentRoute = 'home';
+          state.routeParam = null;
+        }
         applyTheme();
         syncTotalVCoinBalance();
         renderSidebar();
@@ -7529,6 +7534,11 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         else if (route === 'connect') container.innerHTML = renderConnectView();
         else if (route === 'settings') container.innerHTML = renderSettingsView();
         else if (route === 'feedback') container.innerHTML = renderVEISFeedbackView();
+        else if (route === 'information-pages-admin') {
+          if (!isUserAdmin()) { state.currentRoute = 'home'; renderApp(); return; }
+          container.innerHTML = renderVEISInformationAdminView();
+          loadVEISInformationPages();
+        }
         else if (route === 'corporate-applications') {
           container.innerHTML = renderVEISCorporateApplicationsView();
           loadVEISCorporateApplications();
@@ -9415,7 +9425,171 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         await finishVEISDirectCall('declined', false);
       }
 
-      function showLegalModal(docKey) {
+      // ==========================================
+      // VEIS INFORMATION PAGES — ADMIN CMS
+      // Content is stored in public.veis_information_pages.
+      // Database RLS remains the authoritative permission boundary.
+      // ==========================================
+      const VEIS_INFORMATION_PAGE_DEFS = [
+        { key: 'about', title: 'About VEIS' },
+        { key: 'terms', title: 'Terms & Conditions' },
+        { key: 'privacy', title: 'Privacy Policy' },
+        { key: 'guidelines', title: 'Community Guidelines' },
+        { key: 'support', title: 'Contact Us' }
+      ];
+
+      function getVEISInformationFallbacks() {
+        return {
+          about: [
+            { heading: 'The City of Business', content: 'VEIS stands for Verified Economic Identity System. VEIS — The City of Business — is a digital business community built to help entrepreneurs, businesses and people with business interests connect, share knowledge and discover opportunities.' },
+            { heading: 'Our purpose', content: 'VEIS aims to make business information, connections and opportunities more accessible, while creating space for entrepreneurs and businesses to grow.' }
+          ],
+          terms: [
+            { heading: 'Using VEIS', content: 'By creating an account on VEIS — The City of Business, you agree to conduct ethical business networking, provide authentic identity verification when applying for Standard or Business badges, and respect intellectual property.' },
+            { heading: 'Sponsored Community Posts', content: 'Selecting “Publish as a Sponsored Ad” promotes a post with a clear Sponsored label in the Community Feed. The standard campaign costs 500 V-Coins for 3 days. Official VEIS AI member posts are sponsored by VEIS at no V-Coin cost. Leave the option unchecked to publish a regular community post.' },
+            { heading: 'V-Coins rules', content: 'The V-Coins rules and applicable platform charges displayed within VEIS form part of these terms.' }
+          ],
+          privacy: [
+            { heading: 'Your information', content: 'VEIS protects your personal data and KYC verification files. Your email, ID documents, and private direct messages are not intended to be sold to third-party data brokers.' }
+          ],
+          guidelines: [
+            { heading: 'Our community', content: 'VEIS is built for genuine founders, operators, and investors. Bots are transparently marked with a BOT badge. Spam, pyramid schemes, view manipulation, or fraudulent funding claims are prohibited.' },
+            { heading: 'Prohibited content', content: 'VEIS does not allow violence, nudity or sexually explicit content, or conspiracy content. Prohibited posts may be removed.' }
+          ],
+          support: [
+            { heading: 'Contact VEIS', content: 'Need help with verification, V-Coins wallet withdrawals, or Live rooms? Contact our team at support@veis.community or message the VEIS Admin team.' }
+          ]
+        };
+      }
+
+      function getVEISInformationPageDefinition(key) {
+        return VEIS_INFORMATION_PAGE_DEFS.find(page => page.key === key) || VEIS_INFORMATION_PAGE_DEFS[0];
+      }
+
+      async function loadVEISInformationPages(force = false) {
+        if (!isUserAdmin() || !supabaseClient) return;
+        if (window.__veisInformationPagesLoading || (window.__veisInformationPagesLoaded && !force)) return;
+        window.__veisInformationPagesLoading = true;
+        window.__veisInformationPagesError = '';
+        try {
+          const { data, error } = await supabaseClient.from('veis_information_pages')
+            .select('page_key,title,sections,published,draft_title,draft_sections,updated_at')
+            .order('page_key', { ascending: true });
+          if (error) throw error;
+          window.__veisInformationPages = Array.isArray(data) ? data : [];
+          window.__veisInformationPagesLoaded = true;
+        } catch (error) {
+          console.error('VEIS information pages could not load:', error);
+          window.__veisInformationPagesError = error.message || 'Could not load information pages. Run the VEIS information pages SQL migration in Supabase.';
+        } finally {
+          window.__veisInformationPagesLoading = false;
+          if (state.currentRoute === 'information-pages-admin') renderApp();
+        }
+      }
+
+      function captureVEISInformationDraftFromForm() {
+        const form = document.getElementById('veisInformationPageForm');
+        if (!form) return;
+        const key = form.getAttribute('data-page-key');
+        const pages = window.__veisInformationPages || [];
+        const existing = pages.find(page => page.page_key === key) || {};
+        const sections = Array.from(form.querySelectorAll('[data-information-section]')).map(section => ({
+          heading: section.querySelector('[data-section-heading]')?.value || '',
+          content: section.querySelector('[data-section-content]')?.value || ''
+        }));
+        window.__veisInformationDraft = {
+          page_key: key,
+          title: form.querySelector('[name="page_title"]')?.value || existing.title || getVEISInformationPageDefinition(key).title,
+          sections,
+          published: !!existing.published
+        };
+      }
+
+      function renderVEISInformationAdminView() {
+        if (!isUserAdmin()) return '<section class="max-w-3xl"><p class="text-sm text-rose-600">Administrator access is required.</p></section>';
+        const pages = window.__veisInformationPages || [];
+        const selectedKey = window.__veisInformationSelectedKey || 'about';
+        const selectedDef = getVEISInformationPageDefinition(selectedKey);
+        const existing = pages.find(page => page.page_key === selectedKey) || {};
+        const fallback = getVEISInformationFallbacks()[selectedKey] || [];
+        const draft = window.__veisInformationDraft?.page_key === selectedKey ? window.__veisInformationDraft : null;
+        const savedDraftSections = Array.isArray(existing.draft_sections) ? existing.draft_sections : null;
+        const sections = draft?.sections || savedDraftSections || (Array.isArray(existing.sections) && existing.sections.length ? existing.sections : fallback);
+        const title = draft?.title || existing.draft_title || existing.title || selectedDef.title;
+        const published = typeof draft?.published === 'boolean' ? draft.published : !!existing.published;
+        const loading = !!window.__veisInformationPagesLoading;
+        const error = window.__veisInformationPagesError || '';
+        return `
+          <section class="max-w-5xl space-y-5">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div><p class="text-xs font-bold uppercase tracking-wider text-[#2255D6]">VEIS Admin</p><h1 class="text-2xl font-extrabold text-[#0F172A]">Information Pages</h1><p class="mt-1 text-sm text-[#64748B]">Manage the public information displayed across VEIS.</p></div>
+              <button type="button" data-action="information-pages-refresh" class="px-3 py-2 rounded-xl border border-[#E2E8F0] text-xs font-bold">Refresh</button>
+            </div>
+            ${error ? `<div class="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">${escapeHtml(error)}</div>` : ''}
+            ${loading ? '<div class="rounded-xl border border-[#E6ECF5] bg-white p-4 text-sm text-[#64748B]">Loading information pages…</div>' : ''}
+            <div class="grid grid-cols-1 sm:grid-cols-5 gap-2">
+              ${VEIS_INFORMATION_PAGE_DEFS.map(page => `<button type="button" data-action="information-page-select" data-page-key="${page.key}" class="rounded-xl border px-3 py-3 text-left text-xs font-bold ${selectedKey === page.key ? 'border-[#2255D6] bg-blue-50 text-[#2255D6]' : 'border-[#E2E8F0] bg-white text-[#334155]'}">${escapeHtml(page.title)}<span class="block mt-1 text-[10px] font-medium ${pages.find(p => p.page_key === page.key)?.published ? 'text-emerald-600' : 'text-slate-400'}">${pages.find(p => p.page_key === page.key)?.published ? 'Published' : 'Draft / default'}</span></button>`).join('')}
+            </div>
+            <form id="veisInformationPageForm" data-page-key="${selectedKey}" class="rounded-2xl border border-[#E6ECF5] bg-white p-4 sm:p-6 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2"><div><h2 class="text-lg font-extrabold text-[#0F172A]">Edit ${escapeHtml(selectedDef.title)}</h2><p class="text-xs text-[#64748B]">Add information in sections. Remove a section to delete that information.</p></div><span class="rounded-full px-3 py-1 text-[11px] font-bold ${published ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">${published ? 'Published' : 'Not published'}</span></div>
+              <div><label class="block text-xs font-bold text-[#334155] mb-1">Page heading</label><input name="page_title" maxlength="160" value="${escapeHtml(title)}" required class="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm" /></div>
+              <div id="veisInformationSections" class="space-y-3">
+                ${sections.map((section, index) => `<div data-information-section class="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2"><div class="flex items-center justify-between gap-2"><label class="text-xs font-bold text-[#334155]">Information section ${index + 1}</label><button type="button" data-action="information-section-remove" data-index="${index}" class="rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-50">Delete section</button></div><input data-section-heading maxlength="180" value="${escapeHtml(section.heading || '')}" placeholder="Section heading" class="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm" /><textarea data-section-content rows="4" maxlength="12000" placeholder="Write the information for this section…" class="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm">${escapeHtml(section.content || '')}</textarea></div>`).join('')}
+              </div>
+              <button type="button" data-action="information-section-add" class="rounded-xl border border-dashed border-[#2255D6] px-4 py-2.5 text-xs font-bold text-[#2255D6]">+ Add information section</button>
+              <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6ECF5] pt-4">
+                <button type="button" data-action="information-page-unpublish" class="rounded-xl border border-[#E2E8F0] px-4 py-2.5 text-xs font-bold text-[#475569]">Unpublish</button>
+                <div class="flex flex-wrap gap-2"><button type="submit" data-publish="false" class="rounded-xl border border-[#E2E8F0] px-4 py-2.5 text-xs font-bold">Save Draft</button><button type="submit" data-publish="true" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-bold text-white">Save & Publish</button></div>
+              </div>
+              <p class="text-[11px] text-[#94A3B8]">Only authorised VEIS Admins can edit or publish these pages. Visitors can view published content only.</p>
+            </form>
+          </section>`;
+      }
+
+      async function saveVEISInformationPage(form, publish) {
+        if (!isUserAdmin() || !supabaseClient) { showToast('Admin access and a database connection are required.'); return; }
+        const pageKey = form.getAttribute('data-page-key');
+        if (!VEIS_INFORMATION_PAGE_DEFS.some(page => page.key === pageKey)) return;
+        const sections = Array.from(form.querySelectorAll('[data-information-section]')).map(section => ({
+          heading: (section.querySelector('[data-section-heading]')?.value || '').trim(),
+          content: (section.querySelector('[data-section-content]')?.value || '').trim()
+        })).filter(section => section.heading || section.content);
+        const title = (form.querySelector('[name="page_title"]')?.value || '').trim();
+        if (!title) { showToast('Enter a page heading.'); return; }
+        if (publish && !sections.some(section => section.heading || section.content)) { showToast('Add at least one information section before publishing.'); return; }
+        const submit = form.querySelector(`button[data-publish="${publish ? 'true' : 'false'}"]`);
+        if (submit) { submit.disabled = true; submit.textContent = 'Saving…'; }
+        try {
+          const existing = (window.__veisInformationPages || []).find(page => page.page_key === pageKey) || {};
+          const payload = publish
+            ? { page_key: pageKey, title, sections, published: true, draft_title: null, draft_sections: null, updated_at: new Date().toISOString(), updated_by: state.currentUser.id }
+            : { page_key: pageKey, draft_title: title, draft_sections: sections, updated_at: new Date().toISOString(), updated_by: state.currentUser.id };
+          if (!existing.page_key) {
+            payload.title = title;
+            payload.sections = [];
+            payload.published = false;
+          }
+          const { data, error } = await supabaseClient.from('veis_information_pages').upsert(payload, { onConflict: 'page_key' }).select('page_key,title,sections,published,draft_title,draft_sections,updated_at').single();
+          if (error) throw error;
+          const pages = (window.__veisInformationPages || []).filter(page => page.page_key !== pageKey);
+          pages.push(data);
+          window.__veisInformationPages = pages;
+          window.__veisInformationDraft = null;
+          showToast(publish ? 'Information page published.' : 'Draft saved.');
+          renderApp();
+        } catch (error) {
+          console.error('VEIS information page save failed:', error);
+          showToast(error.message || 'Could not save this page. Check the Supabase table and admin policies.');
+          if (submit) { submit.disabled = false; submit.textContent = publish ? 'Save & Publish' : 'Save Draft'; }
+        }
+      }
+
+      function renderVEISInformationPublicSections(sections) {
+        if (!Array.isArray(sections) || !sections.length) return '<p class="text-sm text-[#64748B]">Information will be available here soon.</p>';
+        return `<div class="space-y-4">${sections.map(section => `<section class="space-y-1">${section.heading ? `<h3 class="text-sm font-extrabold text-[#1E293B]">${escapeHtml(section.heading)}</h3>` : ''}<p class="text-sm text-[#334155] leading-relaxed whitespace-pre-line">${escapeHtml(section.content || '')}</p></section>`).join('')}</div>`;
+      }
+
+      async function showLegalModal(docKey) {
         const docs = {
           terms: {
             title: 'VEIS Terms & Conditions & V-Coins Rules',
@@ -9441,6 +9615,26 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           }
         };
         const doc = docs[docKey] || docs.terms;
+        const pageDef = VEIS_INFORMATION_PAGE_DEFS.find(page => page.key === docKey);
+        if (pageDef && supabaseClient) {
+          openModal(`<div class="space-y-3"><p class="text-sm text-[#64748B]">Loading ${escapeHtml(pageDef.title)}…</p></div>`);
+          try {
+            const { data, error } = await supabaseClient.from('veis_information_pages')
+              .select('title,sections,published').eq('page_key', docKey).eq('published', true).maybeSingle();
+            if (error) throw error;
+            if (data?.published) {
+              openModal(`<div class="space-y-4"><div class="flex items-center justify-between"><h2 class="text-lg font-extrabold text-[#0F172A]">${escapeHtml(data.title || pageDef.title)}</h2><button type="button" data-action="close-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">✕</button></div>${renderVEISInformationPublicSections(data.sections)}<div class="flex justify-end"><button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Close</button></div></div>`);
+              return;
+            }
+          } catch (error) {
+            console.warn('VEIS published information page could not load; showing built-in information:', error);
+          }
+        }
+        if (docKey === 'about') {
+          const aboutSections = getVEISInformationFallbacks().about;
+          openModal(`<div class="space-y-4"><div class="flex items-center justify-between"><h2 class="text-lg font-extrabold text-[#0F172A]">About VEIS</h2><button type="button" data-action="close-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">✕</button></div>${renderVEISInformationPublicSections(aboutSections)}<div class="flex justify-end"><button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Close</button></div></div>`);
+          return;
+        }
         openModal(`
           <div class="space-y-4">
             <div class="flex items-center justify-between">
@@ -9469,6 +9663,10 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         // Public visitors may browse Home. Every other application route requires sign-in.
         if (!state.currentUser && route !== 'home') {
           showAuthModal('login');
+          return;
+        }
+        if (route === 'information-pages-admin' && !isUserAdmin()) {
+          showToast('Only authorised VEIS Admins can manage information pages.');
           return;
         }
         if (route === 'home' && state.currentUser?.onboardingCompletedAt) {
@@ -10560,6 +10758,50 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           state.settings[key] = !state.settings[key];
           saveState();
           renderApp();
+        } else if (action === 'information-page-select') {
+          if (!isUserAdmin()) return;
+          captureVEISInformationDraftFromForm();
+          window.__veisInformationSelectedKey = actionTarget.getAttribute('data-page-key') || 'about';
+          window.__veisInformationDraft = null;
+          renderApp();
+        } else if (action === 'information-pages-refresh') {
+          if (!isUserAdmin()) return;
+          window.__veisInformationPagesLoaded = false;
+          await loadVEISInformationPages(true);
+        } else if (action === 'information-section-add') {
+          if (!isUserAdmin()) return;
+          captureVEISInformationDraftFromForm();
+          const draft = window.__veisInformationDraft || { page_key: window.__veisInformationSelectedKey || 'about', sections: [] };
+          draft.sections.push({ heading: '', content: '' });
+          window.__veisInformationDraft = draft;
+          renderApp();
+        } else if (action === 'information-section-remove') {
+          if (!isUserAdmin()) return;
+          captureVEISInformationDraftFromForm();
+          const draft = window.__veisInformationDraft;
+          const index = Number(actionTarget.getAttribute('data-index'));
+          if (draft && Number.isInteger(index) && index >= 0 && index < draft.sections.length && confirm('Delete this information section?')) {
+            draft.sections.splice(index, 1);
+            window.__veisInformationDraft = draft;
+            renderApp();
+          }
+        } else if (action === 'information-page-unpublish') {
+          if (!isUserAdmin() || !supabaseClient) return;
+          const form = document.getElementById('veisInformationPageForm');
+          if (!form) return;
+          captureVEISInformationDraftFromForm();
+          const draft = window.__veisInformationDraft;
+          const def = getVEISInformationPageDefinition(draft.page_key);
+          const { error } = await supabaseClient.from('veis_information_pages').upsert({
+            page_key: draft.page_key, title: draft.title || def.title, sections: (window.__veisInformationPages || []).find(page => page.page_key === draft.page_key)?.sections || [],
+            published: false, draft_title: draft.title || def.title, draft_sections: draft.sections || [],
+            updated_at: new Date().toISOString(), updated_by: state.currentUser.id
+          }, { onConflict: 'page_key' });
+          if (error) { showToast(error.message || 'Could not unpublish page.'); return; }
+          window.__veisInformationPages = (window.__veisInformationPages || []).filter(page => page.page_key !== draft.page_key).concat([{...draft, published:false}]);
+          window.__veisInformationDraft = null;
+          showToast('Page unpublished. Visitors will no longer see this version.');
+          renderApp();
         } else if (action === 'open-legal') {
           showLegalModal(actionTarget.getAttribute('data-doc'));
         } else if (action === 'group-react') {
@@ -10825,6 +11067,12 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
       });
 
       document.addEventListener('submit', async (e) => {
+        if (e.target && e.target.id === 'veisInformationPageForm') {
+          e.preventDefault();
+          const submitter = e.submitter;
+          await saveVEISInformationPage(e.target, submitter?.getAttribute('data-publish') === 'true');
+          return;
+        }
         if (e.target && e.target.id === 'businessLegendForm') {
           e.preventDefault();
           await saveBusinessLegendStory();
