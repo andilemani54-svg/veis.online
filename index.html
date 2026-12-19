@@ -2914,7 +2914,8 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               businessLicences: Array.isArray(profile?.business_licences) ? profile.business_licences : [],
               professionalIdentities: Array.isArray(profile?.professional_identities) ? profile.professional_identities : [],
               onboardingCompletedAt: profile?.onboarding_completed_at || null,
-              onboardingSkippedAt: profile?.onboarding_skipped_at || null
+              onboardingSkippedAt: profile?.onboarding_skipped_at || null,
+              publicProfileEnabled: profile?.public_profile_enabled !== false
             };
 
             if (wallet) {
@@ -4439,7 +4440,57 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         `;
       }
 
-            function renderProfileView(memberId = null) {
+            function renderPublicProfileView() {
+        const person = window.__veisPublicProfileData;
+        if (window.__veisPublicProfileLoading) return `<div class="max-w-3xl mx-auto rounded-2xl border border-slate-200 bg-white p-8 text-center"><div class="text-lg font-extrabold text-slate-900">Loading VEIS profile…</div><p class="mt-2 text-sm text-slate-500">Please wait while we retrieve the public business profile.</p></div>`;
+        if (!person) return `<div class="max-w-3xl mx-auto rounded-2xl border border-slate-200 bg-white p-8 text-center"><div class="text-lg font-extrabold text-slate-900">This VEIS profile is unavailable</div><p class="mt-2 text-sm text-slate-500">The link may be incorrect, or the account owner may have made the profile private.</p><a href="/" class="mt-4 inline-flex rounded-xl bg-[#2255D6] px-4 py-2 text-sm font-bold text-white">Visit VEIS</a></div>`;
+        const socials = person.socials || {};
+        const licences = Array.isArray(person.business_licences) ? person.business_licences.filter(x => x && [x.licence_type,x.licence_number,x.licensing_authority].some(v => String(v || '').trim())) : [];
+        const badge = renderSubscriptionBadge(person.subscription, 'lg', person.verification_status);
+        return `<div class="max-w-3xl mx-auto space-y-4">
+          <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div class="relative h-36 bg-gradient-to-r from-[#0E1731] via-[#1E3A8A] to-[#2255D6] sm:h-48">${person.cover_url ? `<img src="${escapeHtml(person.cover_url)}" alt="Profile cover" class="h-full w-full object-cover" onerror="this.remove()"/>` : ''}</div>
+            <div class="px-5 pb-6 sm:px-7">
+              <div class="-mt-12 flex items-end gap-4"><div class="h-24 w-24 overflow-hidden rounded-full border-4 border-white bg-white shadow">${person.avatar_url ? `<img src="${escapeHtml(person.avatar_url)}" alt="${escapeHtml(person.full_name || 'VEIS member')}" class="h-full w-full object-cover" onerror="this.remove()"/>` : `<div class="flex h-full w-full items-center justify-center bg-blue-100 text-2xl font-extrabold text-blue-800">${escapeHtml(getInitials(person.full_name || 'VEIS'))}</div>`}</div><div class="pb-2">${badge}</div></div>
+              <h1 class="mt-3 text-2xl font-extrabold text-slate-900">${escapeHtml(person.full_name || person.business_name || 'VEIS Member')}</h1>
+              <p class="mt-1 text-sm font-semibold text-slate-700">${escapeHtml(person.role || 'Entrepreneur')} · <span class="text-blue-700">${escapeHtml(person.business_name || person.venture || 'VEIS Member')}</span></p>
+              <p class="mt-1 text-xs text-slate-500">${escapeHtml(person.location || 'South Africa')}</p>
+              ${person.bio ? `<p class="mt-4 whitespace-pre-line text-sm leading-relaxed text-slate-700">${escapeHtml(person.bio)}</p>` : ''}
+              ${person.business_registration_number ? `<div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3"><p class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Business registration number</p><p class="mt-1 text-sm font-semibold text-slate-900">${escapeHtml(person.business_registration_number)}</p></div>` : ''}
+              ${licences.length ? `<section class="mt-4 border-t border-slate-100 pt-4"><h2 class="text-xs font-extrabold uppercase tracking-wide text-slate-500">Business licences</h2><div class="mt-2 space-y-2">${licences.map(x => `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3">${x.licence_type ? `<p class="text-sm font-bold text-slate-900">${escapeHtml(x.licence_type)}</p>` : ''}${x.licence_number ? `<p class="mt-1 text-xs text-slate-700">Licence number: ${escapeHtml(x.licence_number)}</p>` : ''}${x.licensing_authority ? `<p class="mt-1 text-xs text-slate-700">Authority: ${escapeHtml(x.licensing_authority)}</p>` : ''}</div>`).join('')}</div></section>` : ''}
+              <section class="mt-4 border-t border-slate-100 pt-4"><h2 class="text-xs font-extrabold uppercase tracking-wide text-slate-500">Social media & contact links</h2><div class="mt-2">${renderSocialShortcuts(socials, false)}</div></section>
+              <div class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p class="text-xs text-slate-500">Public profile on VEIS · Digital Business Headquarters</p><a href="/" class="rounded-xl bg-[#2255D6] px-4 py-2 text-xs font-bold text-white">Explore VEIS</a></div>
+            </div>
+          </div>
+        </div>`;
+      }
+
+      async function loadVEISPublicProfile(profileId) {
+        window.__veisPublicProfileLoading = true;
+        window.__veisPublicProfileData = null;
+        renderApp();
+        if (!supabaseClient || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(profileId || ''))) {
+          window.__veisPublicProfileLoading = false; renderApp(); return;
+        }
+        try {
+          const { data, error } = await supabaseClient.rpc('veis_get_public_profile', { p_profile_id: profileId });
+          if (error) throw error;
+          window.__veisPublicProfileData = data && typeof data === 'object' ? data : null;
+          if (window.__veisPublicProfileData) {
+            const displayName = window.__veisPublicProfileData.business_name || window.__veisPublicProfileData.full_name || 'VEIS Profile';
+            document.title = `${displayName} | VEIS`;
+            const description = document.querySelector('meta[name="description"]');
+            if (description) description.content = `${displayName} public business profile on VEIS — Digital Business Headquarters.`;
+          }
+        } catch (error) {
+          console.error('VEIS public profile could not be loaded:', error);
+          window.__veisPublicProfileData = null;
+        }
+        window.__veisPublicProfileLoading = false;
+        renderApp();
+      }
+
+      function renderProfileView(memberId = null) {
         const isOwn = !memberId || (state.currentUser && memberId === state.currentUser.id);
         const allPeople = [...(state.realUsers || []), ...(state.bots || [])];
         const person = isOwn
@@ -4486,6 +4537,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
 
                   <div class="flex flex-wrap items-center gap-2 pt-16 sm:pt-18">
                     ${isOwn ? `
+                      <button type="button" data-action="copy-public-profile-link" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#CBD5E1] text-[#0F172A] text-xs font-bold hover:bg-slate-50 transition"><span>↗</span> Share Public Profile</button>
                       <button type="button" data-action="open-edit-profile" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2255D6] text-white hover:bg-[#1B46B8] text-xs sm:text-sm font-bold transition shadow-xs">
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 1 1 3.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
                         <span>Edit Profile</span>
@@ -7441,7 +7493,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
 
       function renderApp() {
         // Prevent restored or stale member routes from rendering after a session ends.
-        if (!state.currentUser && state.currentRoute !== 'home') {
+        if (!state.currentUser && !['home', 'public-profile'].includes(state.currentRoute)) {
           state.currentRoute = 'home';
           state.routeParam = null;
         }
@@ -7524,6 +7576,9 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               await loadVEISGroupDetail(groupId);
             }, 0);
           }
+        }
+        else if (route === 'public-profile') {
+          container.innerHTML = renderPublicProfileView();
         }
         else if (route === 'home') {
           container.innerHTML = renderHomeView();
@@ -9055,6 +9110,10 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               </div>
 
               <section class="pt-3 border-t border-[#E6ECF5] space-y-3">
+                <div class="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50/70 p-3">
+                  <input id="editPublicProfileEnabled" type="checkbox" class="mt-0.5 h-4 w-4 accent-blue-600" ${u.publicProfileEnabled !== false ? 'checked' : ''} />
+                  <div><label for="editPublicProfileEnabled" class="block text-xs font-extrabold text-[#0F172A]">Make my VEIS profile publicly accessible</label><p class="mt-1 text-[11px] text-[#475569]">When enabled, anyone with your VEIS profile link can view the public information you choose to display, without signing in. Private account information stays protected.</p></div>
+                </div>
                 <div>
                   <h3 class="text-sm font-extrabold text-[#0F172A]">Additional Business Information</h3>
                   <p class="text-[11px] text-[#64748B] mt-1">Add the business details you want displayed on your VEIS profile. Leave any field blank if you do not want it displayed.</p>
@@ -9661,7 +9720,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
 
       function navigateTo(route, param = null) {
         // Public visitors may browse Home. Every other application route requires sign-in.
-        if (!state.currentUser && route !== 'home') {
+        if (!state.currentUser && !['home', 'public-profile'].includes(route)) {
           showAuthModal('login');
           return;
         }
@@ -9742,6 +9801,19 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         if (!actionTarget) return;
 
         const action = actionTarget.getAttribute('data-action');
+
+        if (action === 'copy-public-profile-link') {
+          if (!state.currentUser?.id) return;
+          const shareUrl = `${location.origin}/?profile=${encodeURIComponent(state.currentUser.id)}`;
+          try {
+            if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(shareUrl);
+            else {
+              const field = document.createElement('textarea'); field.value = shareUrl; field.style.position = 'fixed'; field.style.opacity = '0'; document.body.appendChild(field); field.select(); document.execCommand('copy'); field.remove();
+            }
+            showToast('Your VEIS public profile link has been copied.');
+          } catch (copyError) { showToast('Could not copy the link. Please copy it from your browser address bar.'); }
+          return;
+        }
 
         if (action === 'add-business-licence') {
           const list = document.getElementById('businessLicenceEditorList');
@@ -12272,6 +12344,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           state.currentUser.birthdayVisibility = document.getElementById('editBirthdayVisibility')?.value || 'full';
           state.currentUser.businessAnniversary = document.getElementById('editBizAnniversaryInput')?.value || '';
           state.currentUser.bio = document.getElementById('editBioInput')?.value.trim() || '';
+          state.currentUser.publicProfileEnabled = !!document.getElementById('editPublicProfileEnabled')?.checked;
           state.currentUser.businessName = document.getElementById('editBusinessName')?.value.trim() || '';
           state.currentUser.businessRegistrationNumber = document.getElementById('editBusinessRegistrationNumber')?.value.trim() || '';
           state.currentUser.businessTaxNumber = document.getElementById('editBusinessTaxNumber')?.value.trim() || '';
@@ -12311,7 +12384,8 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               business_registration_number: state.currentUser.businessRegistrationNumber,
               business_tax_number: state.currentUser.businessTaxNumber,
               business_vat_number: state.currentUser.businessVatNumber,
-              business_licences: state.currentUser.businessLicences
+              business_licences: state.currentUser.businessLicences,
+              public_profile_enabled: state.currentUser.publicProfileEnabled
             }).eq('id', state.currentUser.id);
 
             if (profileUpdateError) {
@@ -12584,6 +12658,13 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         try {
           window.__veisDiscoveryPopupPending = true;
           runDailyBotWisdomScheduler();
+          const publicProfileId = new URLSearchParams(location.search).get('profile');
+          if (publicProfileId) {
+            state.currentRoute = 'public-profile';
+            state.routeParam = publicProfileId;
+            window.__veisPublicProfileLoading = true;
+            window.setTimeout(() => loadVEISPublicProfile(publicProfileId), 0);
+          }
           const deepLink = String(location.hash || '');
           if (deepLink.startsWith('#live-')) { const id = deepLink.slice(6); setTimeout(() => enterFullScreenLiveRoom(id, false), 250); }
           else if (deepLink.startsWith('#webinar-')) { const id = deepLink.slice(8); setTimeout(() => enterFullScreenWebinarTheatre(id), 250); }
