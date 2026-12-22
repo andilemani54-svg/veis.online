@@ -16,6 +16,8 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- LiveKit browser SDK. The API secret must remain on the token server, never in this file. -->
   <script src="https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js"></script>
+  <!-- QR code generation for VEIS public business identities. -->
+  <script defer src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
   <!-- Google AdSense -->
   <script async
     src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1900116717235411"
@@ -4327,6 +4329,172 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         });
       }
 
+      // VEIS Phase 1: public-profile sharing, QR identity and motion-powered discovery.
+      function getVEISPublicProfileUrl(userId = state.currentUser?.id) {
+        return userId ? `${location.origin}/?profile=${encodeURIComponent(userId)}` : '';
+      }
+
+      async function shareVEISPublicProfile(userId = state.currentUser?.id, displayName = state.currentUser?.businessName || state.currentUser?.name || 'VEIS Business') {
+        const shareUrl = getVEISPublicProfileUrl(userId);
+        if (!shareUrl) return;
+        const shareData = {
+          title: `${displayName} | VEIS`,
+          text: `View ${displayName}'s public business profile on VEIS.`,
+          url: shareUrl
+        };
+
+        if (navigator.share) {
+          try {
+            await navigator.share(shareData);
+            return;
+          } catch (error) {
+            if (error?.name === 'AbortError') return;
+            console.warn('VEIS native share unavailable; using clipboard fallback:', error);
+          }
+        }
+
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(shareUrl);
+          } else {
+            const field = document.createElement('textarea');
+            field.value = shareUrl;
+            field.style.position = 'fixed';
+            field.style.opacity = '0';
+            document.body.appendChild(field);
+            field.select();
+            document.execCommand('copy');
+            field.remove();
+          }
+          showToast('VEIS profile link copied. You can now share it anywhere.');
+        } catch (error) {
+          showToast('Could not share the link. Please copy it from your browser address bar.');
+        }
+      }
+
+      function showVEISProfileQR() {
+        const user = state.currentUser;
+        if (!user?.id) return;
+        const shareUrl = getVEISPublicProfileUrl(user.id);
+        const displayName = user.businessName || user.name || 'VEIS Business';
+
+        openModal(`
+          <div class="w-full max-w-sm rounded-2xl bg-white p-5 text-center shadow-xl">
+            <div class="flex items-center justify-between gap-3">
+              <div class="text-left">
+                <p class="text-[11px] font-extrabold uppercase tracking-wider text-blue-700">VEIS Business Identity</p>
+                <h2 class="mt-1 text-lg font-extrabold text-slate-900">Your profile QR code</h2>
+              </div>
+              <button type="button" data-action="close-modal" class="rounded-full px-3 py-2 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button>
+            </div>
+            <p class="mt-2 text-sm text-slate-600">Let people scan this code to open ${escapeHtml(displayName)}'s public VEIS profile.</p>
+            <div class="mx-auto mt-4 flex min-h-64 w-full items-center justify-center rounded-2xl border border-slate-200 bg-white p-3">
+              <canvas id="veisProfileQrCanvas" width="240" height="240" aria-label="VEIS public profile QR code"></canvas>
+              <p id="veisProfileQrError" class="hidden text-xs text-rose-600">QR generation is unavailable. You can still share the profile link below.</p>
+            </div>
+            <p class="mt-3 break-all text-[11px] text-slate-500">${escapeHtml(shareUrl)}</p>
+            <div class="mt-4 flex flex-wrap justify-center gap-2">
+              <button type="button" data-action="download-profile-qr" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-bold text-white">Download QR</button>
+              <button type="button" data-action="share-own-profile" class="rounded-xl border border-slate-300 px-4 py-2.5 text-xs font-bold text-slate-800">Share profile</button>
+            </div>
+          </div>
+        `);
+
+        const canvas = document.getElementById('veisProfileQrCanvas');
+        if (!window.QRCode?.toCanvas || !canvas) {
+          document.getElementById('veisProfileQrError')?.classList.remove('hidden');
+          if (canvas) canvas.classList.add('hidden');
+          return;
+        }
+
+        window.QRCode.toCanvas(canvas, shareUrl, {
+          width: 240,
+          margin: 2,
+          errorCorrectionLevel: 'H',
+          color: { dark: '#0E1731', light: '#FFFFFF' }
+        }, error => {
+          if (error) {
+            console.error('VEIS QR generation failed:', error);
+            document.getElementById('veisProfileQrError')?.classList.remove('hidden');
+            canvas.classList.add('hidden');
+          }
+        });
+      }
+
+      function discoverVEISBusiness() {
+        if (!state.currentUser?.id) {
+          showAuthModal('login');
+          return;
+        }
+
+        const candidates = (state.realUsers || []).filter(person =>
+          person?.id && person.id !== state.currentUser.id && !person.isBot
+        );
+
+        if (!candidates.length) {
+          showToast('There are no other public business profiles to discover yet. Check back as more businesses join VEIS.');
+          return;
+        }
+
+        const selected = candidates[Math.floor(Math.random() * candidates.length)];
+        navigateTo('profile', selected.id);
+        showToast(`Discovering ${selected.businessName || selected.venture || selected.name || 'a VEIS business'}.`);
+      }
+
+      async function enableVEISShakeDiscovery() {
+        const MotionEvent = window.DeviceMotionEvent;
+        if (!MotionEvent) {
+          showToast('Shake discovery is not supported by this browser. Use Discover a Business instead.');
+          return;
+        }
+
+        if (window.__veisShakeDiscoveryEnabled) {
+          showToast('Shake to Discover is already enabled. Shake your phone to meet a business.');
+          return;
+        }
+
+        if (typeof MotionEvent.requestPermission === 'function') {
+          try {
+            const permission = await MotionEvent.requestPermission();
+            if (permission !== 'granted') {
+              showToast('Motion access was not granted. You can still discover businesses with the button.');
+              return;
+            }
+          } catch (error) {
+            console.warn('VEIS motion permission request failed:', error);
+            showToast('Motion access could not be enabled. Use Discover a Business instead.');
+            return;
+          }
+        }
+
+        let lastShakeAt = 0;
+        const onMotion = event => {
+          const acceleration = event.acceleration;
+          const gravityAcceleration = event.accelerationIncludingGravity;
+          const vector = acceleration &&
+            [acceleration.x, acceleration.y, acceleration.z].every(Number.isFinite)
+            ? [acceleration.x, acceleration.y, acceleration.z]
+            : (gravityAcceleration
+              ? [gravityAcceleration.x, gravityAcceleration.y, gravityAcceleration.z]
+              : null);
+
+          if (!vector || !vector.every(value => Number.isFinite(Number(value)))) return;
+
+          const magnitude = Math.sqrt(vector.reduce((sum, value) => sum + Number(value) ** 2, 0));
+          const threshold = acceleration ? 17 : 25;
+          const now = Date.now();
+
+          if (magnitude > threshold && now - lastShakeAt > 2800) {
+            lastShakeAt = now;
+            discoverVEISBusiness();
+          }
+        };
+
+        window.addEventListener('devicemotion', onMotion, { passive: true });
+        window.__veisShakeDiscoveryEnabled = true;
+        showToast('Shake to Discover enabled. Shake your phone to discover a VEIS business.');
+      }
+
       function renderHomeView() {
         const isLoggedIn = !!state.currentUser;
         const firstName = isLoggedIn ? state.currentUser.name : 'Entrepreneur';
@@ -4334,6 +4502,27 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         return `
           <div class="veis-home-layout flex flex-col sm:flex-row items-start gap-6">
             <div class="veis-feed-col w-full flex-1 min-w-0">
+              ${isLoggedIn ? `
+                <section class="mb-4 rounded-2xl border border-[#DCE7FA] bg-white p-4 shadow-sm" aria-label="Discover VEIS businesses">
+                  <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="min-w-0">
+                      <p class="text-[11px] font-extrabold uppercase tracking-wider text-[#2255D6]">Discover the VEIS network</p>
+                      <h2 class="mt-1 text-base font-extrabold text-[#0F172A]">Meet a business you haven't discovered yet.</h2>
+                      <p class="mt-1 text-xs text-[#64748B]">Explore public business profiles across the VEIS community.</p>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                      <button type="button" data-action="discover-business" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-extrabold text-white hover:bg-[#1B46B8]">Discover a Business</button>
+                      <button type="button" data-action="enable-shake-discovery" class="rounded-xl border border-[#CBD5E1] px-4 py-2.5 text-xs font-bold text-[#0F172A] hover:bg-slate-50">Enable Shake</button>
+                    </div>
+                  </div>
+                  <p class="mt-2 text-[11px] text-[#64748B]">Shake your phone after enabling motion access to discover another business. You can always use the button instead.</p>
+                </section>
+              ` : `
+                <section class="mb-4 rounded-2xl border border-[#DCE7FA] bg-white p-4" aria-label="Discover VEIS businesses">
+                  <p class="text-[11px] font-extrabold uppercase tracking-wider text-[#2255D6]">Discover the VEIS network</p>
+                  <p class="mt-1 text-sm text-[#334155]">Sign in to discover businesses and entrepreneurs across VEIS.</p>
+                </section>
+              `}
               <section class="relative overflow-hidden rounded-2xl bg-[#0E1731] text-white p-6 sm:p-8 shadow-md mb-5 border border-[#1E3A8A]/40">
                 <img
                   src="https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1400&q=80"
@@ -4570,6 +4759,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   <div class="flex flex-wrap items-center gap-2 pt-16 sm:pt-18">
                     ${isOwn ? `
                       <button type="button" data-action="copy-public-profile-link" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#CBD5E1] text-[#0F172A] text-xs font-bold hover:bg-slate-50 transition"><span>↗</span> Share Public Profile</button>
+                      <button type="button" data-action="show-public-profile-qr" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#CBD5E1] text-[#0F172A] text-xs font-bold hover:bg-slate-50 transition">▦ QR Code</button>
                       <button type="button" data-action="open-edit-profile" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2255D6] text-white hover:bg-[#1B46B8] text-xs sm:text-sm font-bold transition shadow-xs">
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 1 1 3.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
                         <span>Edit Profile</span>
@@ -9843,16 +10033,38 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
 
         const action = actionTarget.getAttribute('data-action');
 
-        if (action === 'copy-public-profile-link') {
-          if (!state.currentUser?.id) return;
-          const shareUrl = `${location.origin}/?profile=${encodeURIComponent(state.currentUser.id)}`;
-          try {
-            if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(shareUrl);
-            else {
-              const field = document.createElement('textarea'); field.value = shareUrl; field.style.position = 'fixed'; field.style.opacity = '0'; document.body.appendChild(field); field.select(); document.execCommand('copy'); field.remove();
-            }
-            showToast('Your VEIS public profile link has been copied.');
-          } catch (copyError) { showToast('Could not copy the link. Please copy it from your browser address bar.'); }
+        if (action === 'copy-public-profile-link' || action === 'share-own-profile') {
+          await shareVEISPublicProfile();
+          return;
+        }
+
+        if (action === 'show-public-profile-qr') {
+          showVEISProfileQR();
+          return;
+        }
+
+        if (action === 'download-profile-qr') {
+          const canvas = document.getElementById('veisProfileQrCanvas');
+          if (!canvas || canvas.classList.contains('hidden')) {
+            showToast('The QR code is not ready to download yet.');
+            return;
+          }
+          const downloadLink = document.createElement('a');
+          downloadLink.href = canvas.toDataURL('image/png');
+          downloadLink.download = 'VEIS-Business-Profile-QR.png';
+          document.body.appendChild(downloadLink);
+          downloadLink.click();
+          downloadLink.remove();
+          return;
+        }
+
+        if (action === 'discover-business') {
+          discoverVEISBusiness();
+          return;
+        }
+
+        if (action === 'enable-shake-discovery') {
+          await enableVEISShakeDiscovery();
           return;
         }
 
