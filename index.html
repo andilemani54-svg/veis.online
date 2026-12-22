@@ -3206,6 +3206,26 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             }
           }
 
+          // Listing expiry uses South African calendar dates. Expired rows remain in Supabase for history/admin recovery.
+          const veisToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg' }).format(new Date());
+          const veisDateOnly = value => {
+            if (!value) return '';
+            const raw = String(value).trim();
+            const iso = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+            if (iso) return iso[1];
+            const datePart = raw.split('•')[0].trim();
+            const parsed = new Date(datePart);
+            return Number.isNaN(parsed.getTime()) ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg' }).format(parsed);
+          };
+          const veisListingExpired = row => {
+            const kind = String(row.item_type || row.record_type || '').toLowerCase();
+            if (row.is_rolling) return false;
+            const deadline = (kind === 'event' || kind === 'events')
+              ? (row.event_end_date || veisDateOnly(row.event_date))
+              : row.closing_date;
+            return !!deadline && deadline < veisToday;
+          };
+
           // Opportunities and events are shared platform content. Always read them
           // from Supabase so desktop and mobile show the same published records.
           try {
@@ -3241,7 +3261,8 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               }
             }
             if (Array.isArray(synchronizedItems)) {
-              const mapped = synchronizedItems.map(row => {
+              const activeItems = synchronizedItems.filter(row => !veisListingExpired(row));
+              const mapped = activeItems.map(row => {
                 const kind = String(row.item_type || row.record_type || 'opportunity').toLowerCase();
                 const isEvent = kind === 'event' || kind === 'events';
                 return isEvent
@@ -3249,15 +3270,17 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   : { id: row.id, title: row.title || '', org: row.organization || row.org_name || 'VEIS Partner', badge: row.badge || 'Open Opportunity', location: row.location || '', description: row.description || '', externalUrl: row.external_url || '' };
               });
               state.opportunities = mapped.filter((item, index) => {
-                const row = synchronizedItems[index];
+                const row = activeItems[index];
                 const kind = String(row.item_type || row.record_type || 'opportunity').toLowerCase();
-                return kind !== 'event' && kind !== 'events';
+                return kind !== 'event' && kind !== 'events' && kind !== 'funding' && kind !== 'grant';
               });
               state.events = mapped.filter((item, index) => {
-                const row = synchronizedItems[index];
+                const row = activeItems[index];
                 const kind = String(row.item_type || row.record_type || 'opportunity').toLowerCase();
                 return kind === 'event' || kind === 'events';
               });
+              const sharedFunding = activeItems.filter(row => ['funding','grant'].includes(String(row.item_type || row.record_type || '').toLowerCase()));
+              if (sharedFunding.length) state.grants = sharedFunding.map(row => ({ id: row.id, title: row.title || '', provider: row.organization || row.org_name || '', amount: row.badge || '', type: row.badge || 'Funding / Grant', description: row.description || '', deadline: row.closing_date || (row.is_rolling ? 'Rolling' : ''), externalUrl: row.external_url || '' }));
             }
           } catch (sharedItemsError) {
             console.error('VEIS opportunities and events could not be synchronized:', sharedItemsError);
@@ -8085,7 +8108,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
       function showPublishFinanceModal(kind) {
         if (!isUserAdmin()) { showToast('Only VEIS Admins can add business loans, funding and grants.'); return; }
         const isLoan = kind === 'loan';
-        openModal(`<div><div class="flex items-center justify-between mb-4"><div><h2 class="text-lg font-extrabold">${isLoan ? 'Add Business Loan' : 'Add Funding / Grant'}</h2><p class="text-xs text-[#64748B]">Only VEIS Admins can publish these listings.</p></div><button type="button" data-action="close-modal" class="p-1.5">✕</button></div><form id="adminFinanceForm" data-kind="${kind}" class="space-y-3"><input id="financeTitle" required placeholder="Listing title" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><input id="financeProvider" required placeholder="Provider / institution" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><div class="grid grid-cols-2 gap-2"><input id="financeAmount" required placeholder="Amount / funding range" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><input id="financeType" placeholder="Type (e.g. SME loan / Grant)" class="w-full px-3 py-2.5 border rounded-xl text-sm"/></div><textarea id="financeDescription" required rows="3" placeholder="Description and eligibility details" class="w-full px-3 py-2.5 border rounded-xl text-sm"></textarea><input id="financeExternalUrl" type="url" required placeholder="Official provider application URL (https://...)" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Publish Listing</button></div></form></div>`);
+        openModal(`<div><div class="flex items-center justify-between mb-4"><div><h2 class="text-lg font-extrabold">${isLoan ? 'Add Business Loan' : 'Add Funding / Grant'}</h2><p class="text-xs text-[#64748B]">Only VEIS Admins can publish these listings.</p></div><button type="button" data-action="close-modal" class="p-1.5">✕</button></div><form id="adminFinanceForm" data-kind="${kind}" class="space-y-3"><input id="financeTitle" required placeholder="Listing title" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><input id="financeProvider" required placeholder="Provider / institution" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><div class="grid grid-cols-2 gap-2"><input id="financeAmount" required placeholder="Amount / funding range" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><input id="financeType" placeholder="Type (e.g. SME loan / Grant)" class="w-full px-3 py-2.5 border rounded-xl text-sm"/></div><textarea id="financeDescription" required rows="3" placeholder="Description and eligibility details" class="w-full px-3 py-2.5 border rounded-xl text-sm"></textarea><input id="financeExternalUrl" type="url" required placeholder="Official provider application URL (https://...)" class="w-full px-3 py-2.5 border rounded-xl text-sm"/>${!isLoan ? '<div><label class="block text-xs font-bold text-[#334155] mb-1">Application closing date</label><input id="financeClosingDate" type="date" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><label class="mt-2 flex items-center gap-2 text-xs text-[#475569]"><input id="financeRolling" type="checkbox"/> Open-ended / rolling programme (does not expire)</label></div>' : ''}<div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Publish Listing</button></div></form></div>`);
       }
 
       function showPublishOpportunityModal(defaultType = 'Opportunity') {
@@ -8124,6 +8147,11 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   <input id="oppBadgeInput" type="text" value="Open Opportunity" class="w-full px-3.5 py-2 rounded-xl border border-[#E2E8F0] text-xs" />
                 </div>
               ` : ''}
+              ${isEvent ? `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><div><label class="block text-xs font-bold text-[#334155] mb-1">Event end date (optional)</label><input id="oppEventEndDateInput" type="date" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm" /></div></div>
+              ` : `
+                <div><label class="block text-xs font-bold text-[#334155] mb-1">Application closing date</label><input id="oppClosingDateInput" type="date" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm"/><label class="mt-2 flex items-center gap-2 text-xs text-[#475569]"><input id="oppRollingInput" type="checkbox"/> Open-ended / rolling opportunity (does not expire)</label></div>
+              `}
               <div>
                 <label class="block text-xs font-bold text-[#334155] mb-1">Official Website / Registration / Application URL *</label>
                 <input id="oppExternalUrlInput" type="url" required placeholder="https://official-organisation-website.com/..." class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm" />
@@ -10026,7 +10054,13 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         } else if (action === 'delete-grant') {
           if (!isUserAdmin()) return;
           const id = actionTarget.getAttribute('data-id');
-          state.grants = state.grants.filter(x => x.id !== id); saveState(); renderApp(); showToast('Funding / grant listing deleted.');
+          try {
+            if (supabaseClient && /^[0-9a-f-]{36}$/i.test(id)) {
+              const { error } = await supabaseClient.from('opportunities').delete().eq('id', id);
+              if (error) throw error;
+            }
+            state.grants = state.grants.filter(x => x.id !== id); saveState(); renderApp(); showToast('Funding / grant listing deleted.');
+          } catch (error) { showToast(error.message || 'Could not delete funding listing.'); }
         } else if (action === 'delete-loan') {
           if (!isUserAdmin()) return;
           const id = actionTarget.getAttribute('data-id');
@@ -11800,6 +11834,9 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             if (!supabaseClient || !state.currentUser?.id) throw new Error('Connect to VEIS before publishing so this item can be shared across devices.');
             const isEvent = kind === 'event';
             const badge = document.getElementById('oppBadgeInput')?.value.trim() || 'Open Opportunity';
+            const closingDate = document.getElementById('oppClosingDateInput')?.value || null;
+            const rollingOpportunity = !!document.getElementById('oppRollingInput')?.checked;
+            if (!isEvent && !closingDate && !rollingOpportunity) throw new Error('Add an application closing date or select the open-ended / rolling option.');
             const payload = {
               created_by: state.currentUser.id,
               item_type: isEvent ? 'event' : 'opportunity',
@@ -11809,6 +11846,9 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               org_name: isEvent ? 'VEIS Event' : orgOrDate,
               badge: isEvent ? 'Official Event' : badge,
               event_date: isEvent ? orgOrDate : '',
+              event_end_date: isEvent ? (document.getElementById('oppEventEndDateInput')?.value || null) : null,
+              closing_date: isEvent ? null : closingDate,
+              is_rolling: isEvent ? false : rollingOpportunity,
               location,
               description,
               external_url: document.getElementById('oppExternalUrlInput')?.value.trim() || null
@@ -11840,8 +11880,20 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           if (!isUserAdmin()) return;
           const kind = e.target.getAttribute('data-kind');
           const item = { id: (kind === 'loan' ? 'loan-' : 'grant-') + Date.now(), title: document.getElementById('financeTitle')?.value.trim() || '', provider: document.getElementById('financeProvider')?.value.trim() || '', amount: document.getElementById('financeAmount')?.value.trim() || '', type: document.getElementById('financeType')?.value.trim() || (kind === 'loan' ? 'Business Loan' : 'Funding / Grant'), description: document.getElementById('financeDescription')?.value.trim() || '', externalUrl: document.getElementById('financeExternalUrl')?.value.trim() || '' };
-          if (kind === 'loan') state.businessLoans = state.businessLoans || [], state.businessLoans.unshift(item); else state.grants.unshift({ ...item, deadline: 'See provider for details' });
-          saveState(); closeModal(); renderApp(); showToast(kind === 'loan' ? 'Business loan published.' : 'Funding / grant published.'); return;
+          if (kind === 'loan') { state.businessLoans = state.businessLoans || []; state.businessLoans.unshift(item); }
+          else {
+            try {
+              if (!supabaseClient || !state.currentUser?.id) throw new Error('Connect to VEIS before publishing a shared funding listing.');
+              const closingDate = document.getElementById('financeClosingDate')?.value || null;
+              const rolling = !!document.getElementById('financeRolling')?.checked;
+              if (!closingDate && !rolling) throw new Error('Add an application closing date or select the rolling programme option.');
+              const { data: savedGrant, error } = await supabaseClient.from('opportunities').insert({ created_by: state.currentUser.id, item_type: 'funding', record_type: 'funding', title: item.title, organization: item.provider, org_name: item.provider, badge: item.amount + ' • ' + item.type, description: item.description, external_url: item.externalUrl, closing_date: closingDate, is_rolling: rolling, event_date: '', location: 'Online / Provider website' }).select('*').single();
+              if (error) throw error;
+              state.grants = (state.grants || []).filter(g => g.id !== 'grant-1');
+              state.grants.unshift({ id: savedGrant.id, ...item, deadline: closingDate || 'Rolling' });
+            } catch (err) { showToast(err.message || 'Could not publish funding listing.'); return; }
+          }
+          saveState(); closeModal(); renderApp(); showToast(kind === 'loan' ? 'Business loan published.' : 'Funding / grant published and shared across VEIS.'); return;
         }
 
         if (e.target.id === 'publishBusinessPlanForm') {
