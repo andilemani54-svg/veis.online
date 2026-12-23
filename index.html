@@ -16,8 +16,6 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- LiveKit browser SDK. The API secret must remain on the token server, never in this file. -->
   <script src="https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js"></script>
-  <!-- QR code generation for VEIS public business identities. -->
-  <script defer src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
   <!-- Google AdSense -->
   <script async
     src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1900116717235411"
@@ -1402,8 +1400,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             amount: 'R50,000 – R1,500,000',
             deadline: 'Rolling Monthly',
             type: 'Blended Grant & Loan',
-            description: 'Growth capital and equipment financing for registered South African SMEs with viable commercial traction. Confirm current eligibility and application process directly with the provider.',
-            externalUrl: 'https://www.sefa.org.za/'
+            description: 'Growth capital and equipment financing for registered South African SMEs with viable commercial traction.'
           }
         ],
         opportunities: [],
@@ -2052,14 +2049,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           .replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;')
           .replace(/'/g, '&#039;');
-      }
-
-      function getExternalListingUrl(item) {
-        const candidate = String(item?.externalUrl || item?.external_url || (String(item?.description || '').match(/https?:\/\/[^\s<>|]+/) || [])[0] || '').trim().replace(/[),.;]+$/, '');
-        try {
-          const parsed = new URL(candidate);
-          return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : '';
-        } catch (_) { return ''; }
       }
 
       function getInitials(name) {
@@ -2925,8 +2914,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               businessLicences: Array.isArray(profile?.business_licences) ? profile.business_licences : [],
               professionalIdentities: Array.isArray(profile?.professional_identities) ? profile.professional_identities : [],
               onboardingCompletedAt: profile?.onboarding_completed_at || null,
-              onboardingSkippedAt: profile?.onboarding_skipped_at || null,
-              publicProfileEnabled: profile?.public_profile_enabled !== false
+              onboardingSkippedAt: profile?.onboarding_skipped_at || null
             };
 
             if (wallet) {
@@ -3208,26 +3196,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             }
           }
 
-          // Listing expiry uses South African calendar dates. Expired rows remain in Supabase for history/admin recovery.
-          const veisToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg' }).format(new Date());
-          const veisDateOnly = value => {
-            if (!value) return '';
-            const raw = String(value).trim();
-            const iso = raw.match(/^(\d{4}-\d{2}-\d{2})/);
-            if (iso) return iso[1];
-            const datePart = raw.split('•')[0].trim();
-            const parsed = new Date(datePart);
-            return Number.isNaN(parsed.getTime()) ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg' }).format(parsed);
-          };
-          const veisListingExpired = row => {
-            const kind = String(row.item_type || row.record_type || '').toLowerCase();
-            if (row.is_rolling) return false;
-            const deadline = (kind === 'event' || kind === 'events')
-              ? (row.event_end_date || veisDateOnly(row.event_date))
-              : row.closing_date;
-            return !!deadline && deadline < veisToday;
-          };
-
           // Opportunities and events are shared platform content. Always read them
           // from Supabase so desktop and mobile show the same published records.
           try {
@@ -3263,26 +3231,23 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               }
             }
             if (Array.isArray(synchronizedItems)) {
-              const activeItems = synchronizedItems.filter(row => !veisListingExpired(row));
-              const mapped = activeItems.map(row => {
+              const mapped = synchronizedItems.map(row => {
                 const kind = String(row.item_type || row.record_type || 'opportunity').toLowerCase();
                 const isEvent = kind === 'event' || kind === 'events';
                 return isEvent
-                  ? { id: row.id, title: row.title || '', date: row.event_date || '', location: row.location || '', description: row.description || '', externalUrl: row.external_url || '', rsvped: false }
-                  : { id: row.id, title: row.title || '', org: row.organization || row.org_name || 'VEIS Partner', badge: row.badge || 'Open Opportunity', location: row.location || '', description: row.description || '', externalUrl: row.external_url || '' };
+                  ? { id: row.id, title: row.title || '', date: row.event_date || '', location: row.location || '', description: row.description || '', rsvped: false }
+                  : { id: row.id, title: row.title || '', org: row.organization || row.org_name || 'VEIS Partner', badge: row.badge || 'Open Opportunity', location: row.location || '', description: row.description || '' };
               });
               state.opportunities = mapped.filter((item, index) => {
-                const row = activeItems[index];
+                const row = synchronizedItems[index];
                 const kind = String(row.item_type || row.record_type || 'opportunity').toLowerCase();
-                return kind !== 'event' && kind !== 'events' && kind !== 'funding' && kind !== 'grant';
+                return kind !== 'event' && kind !== 'events';
               });
               state.events = mapped.filter((item, index) => {
-                const row = activeItems[index];
+                const row = synchronizedItems[index];
                 const kind = String(row.item_type || row.record_type || 'opportunity').toLowerCase();
                 return kind === 'event' || kind === 'events';
               });
-              const sharedFunding = activeItems.filter(row => ['funding','grant'].includes(String(row.item_type || row.record_type || '').toLowerCase()));
-              if (sharedFunding.length) state.grants = sharedFunding.map(row => ({ id: row.id, title: row.title || '', provider: row.organization || row.org_name || '', amount: row.badge || '', type: row.badge || 'Funding / Grant', description: row.description || '', deadline: row.closing_date || (row.is_rolling ? 'Rolling' : ''), externalUrl: row.external_url || '' }));
             }
           } catch (sharedItemsError) {
             console.error('VEIS opportunities and events could not be synchronized:', sharedItemsError);
@@ -3783,11 +3748,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                 <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13"/></svg>
                 <span>Share</span>
               </button>
-              <div class="col-start-3 -mt-1 flex items-center justify-center gap-1.5 text-[10px] font-semibold text-slate-400" aria-label="Post views">
-                <svg class="w-3.5 h-3.5 text-[#64748B]" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
-                <span data-post-view-count="${escapeHtml(post.id)}">${Number(post.views || 0).toLocaleString()}</span>
-                <span>views</span>
-              </div>
             </div>
           </article>
         `;
@@ -4329,172 +4289,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         });
       }
 
-      // VEIS Phase 1: public-profile sharing, QR identity and motion-powered discovery.
-      function getVEISPublicProfileUrl(userId = state.currentUser?.id) {
-        return userId ? `${location.origin}/?profile=${encodeURIComponent(userId)}` : '';
-      }
-
-      async function shareVEISPublicProfile(userId = state.currentUser?.id, displayName = state.currentUser?.businessName || state.currentUser?.name || 'VEIS Business') {
-        const shareUrl = getVEISPublicProfileUrl(userId);
-        if (!shareUrl) return;
-        const shareData = {
-          title: `${displayName} | VEIS`,
-          text: `View ${displayName}'s public business profile on VEIS.`,
-          url: shareUrl
-        };
-
-        if (navigator.share) {
-          try {
-            await navigator.share(shareData);
-            return;
-          } catch (error) {
-            if (error?.name === 'AbortError') return;
-            console.warn('VEIS native share unavailable; using clipboard fallback:', error);
-          }
-        }
-
-        try {
-          if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(shareUrl);
-          } else {
-            const field = document.createElement('textarea');
-            field.value = shareUrl;
-            field.style.position = 'fixed';
-            field.style.opacity = '0';
-            document.body.appendChild(field);
-            field.select();
-            document.execCommand('copy');
-            field.remove();
-          }
-          showToast('VEIS profile link copied. You can now share it anywhere.');
-        } catch (error) {
-          showToast('Could not share the link. Please copy it from your browser address bar.');
-        }
-      }
-
-      function showVEISProfileQR() {
-        const user = state.currentUser;
-        if (!user?.id) return;
-        const shareUrl = getVEISPublicProfileUrl(user.id);
-        const displayName = user.businessName || user.name || 'VEIS Business';
-
-        openModal(`
-          <div class="w-full max-w-sm rounded-2xl bg-white p-5 text-center shadow-xl">
-            <div class="flex items-center justify-between gap-3">
-              <div class="text-left">
-                <p class="text-[11px] font-extrabold uppercase tracking-wider text-blue-700">VEIS Business Identity</p>
-                <h2 class="mt-1 text-lg font-extrabold text-slate-900">Your profile QR code</h2>
-              </div>
-              <button type="button" data-action="close-modal" class="rounded-full px-3 py-2 text-slate-500 hover:bg-slate-100" aria-label="Close">✕</button>
-            </div>
-            <p class="mt-2 text-sm text-slate-600">Let people scan this code to open ${escapeHtml(displayName)}'s public VEIS profile.</p>
-            <div class="mx-auto mt-4 flex min-h-64 w-full items-center justify-center rounded-2xl border border-slate-200 bg-white p-3">
-              <canvas id="veisProfileQrCanvas" width="240" height="240" aria-label="VEIS public profile QR code"></canvas>
-              <p id="veisProfileQrError" class="hidden text-xs text-rose-600">QR generation is unavailable. You can still share the profile link below.</p>
-            </div>
-            <p class="mt-3 break-all text-[11px] text-slate-500">${escapeHtml(shareUrl)}</p>
-            <div class="mt-4 flex flex-wrap justify-center gap-2">
-              <button type="button" data-action="download-profile-qr" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-bold text-white">Download QR</button>
-              <button type="button" data-action="share-own-profile" class="rounded-xl border border-slate-300 px-4 py-2.5 text-xs font-bold text-slate-800">Share profile</button>
-            </div>
-          </div>
-        `);
-
-        const canvas = document.getElementById('veisProfileQrCanvas');
-        if (!window.QRCode?.toCanvas || !canvas) {
-          document.getElementById('veisProfileQrError')?.classList.remove('hidden');
-          if (canvas) canvas.classList.add('hidden');
-          return;
-        }
-
-        window.QRCode.toCanvas(canvas, shareUrl, {
-          width: 240,
-          margin: 2,
-          errorCorrectionLevel: 'H',
-          color: { dark: '#0E1731', light: '#FFFFFF' }
-        }, error => {
-          if (error) {
-            console.error('VEIS QR generation failed:', error);
-            document.getElementById('veisProfileQrError')?.classList.remove('hidden');
-            canvas.classList.add('hidden');
-          }
-        });
-      }
-
-      function discoverVEISBusiness() {
-        if (!state.currentUser?.id) {
-          showAuthModal('login');
-          return;
-        }
-
-        const candidates = (state.realUsers || []).filter(person =>
-          person?.id && person.id !== state.currentUser.id && !person.isBot
-        );
-
-        if (!candidates.length) {
-          showToast('There are no other public business profiles to discover yet. Check back as more businesses join VEIS.');
-          return;
-        }
-
-        const selected = candidates[Math.floor(Math.random() * candidates.length)];
-        navigateTo('profile', selected.id);
-        showToast(`Discovering ${selected.businessName || selected.venture || selected.name || 'a VEIS business'}.`);
-      }
-
-      async function enableVEISShakeDiscovery() {
-        const MotionEvent = window.DeviceMotionEvent;
-        if (!MotionEvent) {
-          showToast('Shake discovery is not supported by this browser. Use Discover a Business instead.');
-          return;
-        }
-
-        if (window.__veisShakeDiscoveryEnabled) {
-          showToast('Shake to Discover is already enabled. Shake your phone to meet a business.');
-          return;
-        }
-
-        if (typeof MotionEvent.requestPermission === 'function') {
-          try {
-            const permission = await MotionEvent.requestPermission();
-            if (permission !== 'granted') {
-              showToast('Motion access was not granted. You can still discover businesses with the button.');
-              return;
-            }
-          } catch (error) {
-            console.warn('VEIS motion permission request failed:', error);
-            showToast('Motion access could not be enabled. Use Discover a Business instead.');
-            return;
-          }
-        }
-
-        let lastShakeAt = 0;
-        const onMotion = event => {
-          const acceleration = event.acceleration;
-          const gravityAcceleration = event.accelerationIncludingGravity;
-          const vector = acceleration &&
-            [acceleration.x, acceleration.y, acceleration.z].every(Number.isFinite)
-            ? [acceleration.x, acceleration.y, acceleration.z]
-            : (gravityAcceleration
-              ? [gravityAcceleration.x, gravityAcceleration.y, gravityAcceleration.z]
-              : null);
-
-          if (!vector || !vector.every(value => Number.isFinite(Number(value)))) return;
-
-          const magnitude = Math.sqrt(vector.reduce((sum, value) => sum + Number(value) ** 2, 0));
-          const threshold = acceleration ? 17 : 25;
-          const now = Date.now();
-
-          if (magnitude > threshold && now - lastShakeAt > 2800) {
-            lastShakeAt = now;
-            discoverVEISBusiness();
-          }
-        };
-
-        window.addEventListener('devicemotion', onMotion, { passive: true });
-        window.__veisShakeDiscoveryEnabled = true;
-        showToast('Shake to Discover enabled. Shake your phone to discover a VEIS business.');
-      }
-
       function renderHomeView() {
         const isLoggedIn = !!state.currentUser;
         const firstName = isLoggedIn ? state.currentUser.name : 'Entrepreneur';
@@ -4502,27 +4296,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         return `
           <div class="veis-home-layout flex flex-col sm:flex-row items-start gap-6">
             <div class="veis-feed-col w-full flex-1 min-w-0">
-              ${isLoggedIn ? `
-                <section class="mb-4 rounded-2xl border border-[#DCE7FA] bg-white p-4 shadow-sm" aria-label="Discover VEIS businesses">
-                  <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="min-w-0">
-                      <p class="text-[11px] font-extrabold uppercase tracking-wider text-[#2255D6]">Discover the VEIS network</p>
-                      <h2 class="mt-1 text-base font-extrabold text-[#0F172A]">Meet a business you haven't discovered yet.</h2>
-                      <p class="mt-1 text-xs text-[#64748B]">Explore public business profiles across the VEIS community.</p>
-                    </div>
-                    <div class="flex flex-wrap gap-2">
-                      <button type="button" data-action="discover-business" class="rounded-xl bg-[#2255D6] px-4 py-2.5 text-xs font-extrabold text-white hover:bg-[#1B46B8]">Discover a Business</button>
-                      <button type="button" data-action="enable-shake-discovery" class="rounded-xl border border-[#CBD5E1] px-4 py-2.5 text-xs font-bold text-[#0F172A] hover:bg-slate-50">Enable Shake</button>
-                    </div>
-                  </div>
-                  <p class="mt-2 text-[11px] text-[#64748B]">Shake your phone after enabling motion access to discover another business. You can always use the button instead.</p>
-                </section>
-              ` : `
-                <section class="mb-4 rounded-2xl border border-[#DCE7FA] bg-white p-4" aria-label="Discover VEIS businesses">
-                  <p class="text-[11px] font-extrabold uppercase tracking-wider text-[#2255D6]">Discover the VEIS network</p>
-                  <p class="mt-1 text-sm text-[#334155]">Sign in to discover businesses and entrepreneurs across VEIS.</p>
-                </section>
-              `}
               <section class="relative overflow-hidden rounded-2xl bg-[#0E1731] text-white p-6 sm:p-8 shadow-md mb-5 border border-[#1E3A8A]/40">
                 <img
                   src="https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1400&q=80"
@@ -4661,57 +4434,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         `;
       }
 
-            function renderPublicProfileView() {
-        const person = window.__veisPublicProfileData;
-        if (window.__veisPublicProfileLoading) return `<div class="max-w-3xl mx-auto rounded-2xl border border-slate-200 bg-white p-8 text-center"><div class="text-lg font-extrabold text-slate-900">Loading VEIS profile…</div><p class="mt-2 text-sm text-slate-500">Please wait while we retrieve the public business profile.</p></div>`;
-        if (!person) return `<div class="max-w-3xl mx-auto rounded-2xl border border-slate-200 bg-white p-8 text-center"><div class="text-lg font-extrabold text-slate-900">This VEIS profile is unavailable</div><p class="mt-2 text-sm text-slate-500">The link may be incorrect, or the account owner may have made the profile private.</p><a href="/" class="mt-4 inline-flex rounded-xl bg-[#2255D6] px-4 py-2 text-sm font-bold text-white">Visit VEIS</a></div>`;
-        const socials = person.socials || {};
-        const licences = Array.isArray(person.business_licences) ? person.business_licences.filter(x => x && [x.licence_type,x.licence_number,x.licensing_authority].some(v => String(v || '').trim())) : [];
-        const badge = renderSubscriptionBadge(person.subscription, 'lg', person.verification_status);
-        return `<div class="max-w-3xl mx-auto space-y-4">
-          <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div class="relative h-36 bg-gradient-to-r from-[#0E1731] via-[#1E3A8A] to-[#2255D6] sm:h-48">${person.cover_url ? `<img src="${escapeHtml(person.cover_url)}" alt="Profile cover" class="h-full w-full object-cover" onerror="this.remove()"/>` : ''}</div>
-            <div class="px-5 pb-6 sm:px-7">
-              <div class="-mt-12 flex items-end gap-4"><div class="h-24 w-24 overflow-hidden rounded-full border-4 border-white bg-white shadow">${person.avatar_url ? `<img src="${escapeHtml(person.avatar_url)}" alt="${escapeHtml(person.full_name || 'VEIS member')}" class="h-full w-full object-cover" onerror="this.remove()"/>` : `<div class="flex h-full w-full items-center justify-center bg-blue-100 text-2xl font-extrabold text-blue-800">${escapeHtml(getInitials(person.full_name || 'VEIS'))}</div>`}</div><div class="pb-2">${badge}</div></div>
-              <h1 class="mt-3 text-2xl font-extrabold text-slate-900">${escapeHtml(person.full_name || person.business_name || 'VEIS Member')}</h1>
-              <p class="mt-1 text-sm font-semibold text-slate-700">${escapeHtml(person.role || 'Entrepreneur')} · <span class="text-blue-700">${escapeHtml(person.business_name || person.venture || 'VEIS Member')}</span></p>
-              <p class="mt-1 text-xs text-slate-500">${escapeHtml(person.location || 'South Africa')}</p>
-              ${person.bio ? `<p class="mt-4 whitespace-pre-line text-sm leading-relaxed text-slate-700">${escapeHtml(person.bio)}</p>` : ''}
-              ${person.business_registration_number ? `<div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3"><p class="text-[11px] font-bold uppercase tracking-wide text-slate-500">Business registration number</p><p class="mt-1 text-sm font-semibold text-slate-900">${escapeHtml(person.business_registration_number)}</p></div>` : ''}
-              ${licences.length ? `<section class="mt-4 border-t border-slate-100 pt-4"><h2 class="text-xs font-extrabold uppercase tracking-wide text-slate-500">Business licences</h2><div class="mt-2 space-y-2">${licences.map(x => `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3">${x.licence_type ? `<p class="text-sm font-bold text-slate-900">${escapeHtml(x.licence_type)}</p>` : ''}${x.licence_number ? `<p class="mt-1 text-xs text-slate-700">Licence number: ${escapeHtml(x.licence_number)}</p>` : ''}${x.licensing_authority ? `<p class="mt-1 text-xs text-slate-700">Authority: ${escapeHtml(x.licensing_authority)}</p>` : ''}</div>`).join('')}</div></section>` : ''}
-              <section class="mt-4 border-t border-slate-100 pt-4"><h2 class="text-xs font-extrabold uppercase tracking-wide text-slate-500">Social media & contact links</h2><div class="mt-2">${renderSocialShortcuts(socials, false)}</div></section>
-              <div class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p class="text-xs text-slate-500">Public profile on VEIS · Digital Business Headquarters</p><a href="/" class="rounded-xl bg-[#2255D6] px-4 py-2 text-xs font-bold text-white">Explore VEIS</a></div>
-            </div>
-          </div>
-        </div>`;
-      }
-
-      async function loadVEISPublicProfile(profileId) {
-        window.__veisPublicProfileLoading = true;
-        window.__veisPublicProfileData = null;
-        renderApp();
-        if (!supabaseClient || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(profileId || ''))) {
-          window.__veisPublicProfileLoading = false; renderApp(); return;
-        }
-        try {
-          const { data, error } = await supabaseClient.rpc('veis_get_public_profile', { p_profile_id: profileId });
-          if (error) throw error;
-          window.__veisPublicProfileData = data && typeof data === 'object' ? data : null;
-          if (window.__veisPublicProfileData) {
-            const displayName = window.__veisPublicProfileData.business_name || window.__veisPublicProfileData.full_name || 'VEIS Profile';
-            document.title = `${displayName} | VEIS`;
-            const description = document.querySelector('meta[name="description"]');
-            if (description) description.content = `${displayName} public business profile on VEIS — Digital Business Headquarters.`;
-          }
-        } catch (error) {
-          console.error('VEIS public profile could not be loaded:', error);
-          window.__veisPublicProfileData = null;
-        }
-        window.__veisPublicProfileLoading = false;
-        renderApp();
-      }
-
-      function renderProfileView(memberId = null) {
+            function renderProfileView(memberId = null) {
         const isOwn = !memberId || (state.currentUser && memberId === state.currentUser.id);
         const allPeople = [...(state.realUsers || []), ...(state.bots || [])];
         const person = isOwn
@@ -4758,8 +4481,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
 
                   <div class="flex flex-wrap items-center gap-2 pt-16 sm:pt-18">
                     ${isOwn ? `
-                      <button type="button" data-action="copy-public-profile-link" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#CBD5E1] text-[#0F172A] text-xs font-bold hover:bg-slate-50 transition"><span>↗</span> Share Public Profile</button>
-                      <button type="button" data-action="show-public-profile-qr" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#CBD5E1] text-[#0F172A] text-xs font-bold hover:bg-slate-50 transition">▦ QR Code</button>
                       <button type="button" data-action="open-edit-profile" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2255D6] text-white hover:bg-[#1B46B8] text-xs sm:text-sm font-bold transition shadow-xs">
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 1 1 3.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
                         <span>Edit Profile</span>
@@ -6856,8 +6577,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             <div class="space-y-5">
               <div>
                 <h1 class="text-2xl font-extrabold text-[#0F172A]">Funding & Grants</h1>
-                <p class="text-sm text-[#64748B]">Discover funding and grant opportunities published by external providers.</p>
-                <p class="text-xs text-[#64748B] mt-2">VEIS shares information; applications are handled by the respective providers on their own websites.</p>
+                <p class="text-sm text-[#64748B]">Curated non-dilutive grants and blended SME financing opportunities.</p>
                 ${adminMode ? `<button type="button" data-action="open-publish-grant" class="mt-3 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold">+ Add Funding / Grant</button>` : ''}
               </div>
               <div class="veis-desktop-grid-2 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -6869,7 +6589,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                     <p class="text-xs text-[#475569] mt-2.5 leading-relaxed">${escapeHtml(g.description)}</p>
                     <div class="mt-4 pt-3 border-t border-[#E6ECF5] flex items-center justify-between">
                       <span class="text-xs text-[#64748B]">Deadline: ${escapeHtml(g.deadline)}</span>
-                      ${getExternalListingUrl(g) ? `<a href="${escapeHtml(getExternalListingUrl(g))}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-1.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold inline-flex items-center">Apply on Provider Website ↗</a>` : `<span class="px-3.5 py-1.5 rounded-xl bg-slate-100 text-slate-500 text-xs font-semibold">Provider link not available</span>`}
+                      <button type="button" data-action="apply-opportunity" data-title="${escapeHtml(g.title)}" class="px-3.5 py-1.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Apply Now</button>
                     </div>
                   </div>
                 `).join('')}
@@ -7250,8 +6970,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 class="text-2xl font-extrabold text-[#0F172A]">Opportunities</h1>
-                  <p class="text-sm text-[#64748B]">Discover business opportunities, calls and programmes published by external organisations.</p>
-                  <p class="text-xs text-[#64748B] mt-2">VEIS shares these listings. Expressions of interest and applications are handled by the respective organisations on their websites.</p>
+                  <p class="text-sm text-[#64748B]">Open tenders, enterprise pilots, and partnership calls verified by VEIS.</p>
                 </div>
                 ${adminMode ? `
                   <button type="button" data-action="open-publish-opportunity" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2255D6] hover:bg-[#1B46B8] text-white text-xs font-bold shadow-xs transition">
@@ -7270,7 +6989,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                     <h2 class="text-base font-extrabold text-[#0F172A] mt-3">${escapeHtml(o.title)}</h2>
                     <p class="text-xs font-semibold text-[#64748B] mt-0.5">${escapeHtml(o.org)} • ${escapeHtml(o.location)}</p>
                     <p class="text-xs text-[#475569] mt-2.5 leading-relaxed">${escapeHtml(o.description)}</p>
-                    ${getExternalListingUrl(o) ? `<a href="${escapeHtml(getExternalListingUrl(o))}" target="_blank" rel="noopener noreferrer" class="mt-4 inline-flex items-center px-4 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Visit Organisation Website ↗</a>` : `<span class="mt-4 inline-flex px-4 py-2 rounded-xl bg-slate-100 text-slate-500 text-xs font-semibold">External link not available</span>`}
+                    <button type="button" data-action="apply-opportunity" data-title="${escapeHtml(o.title)}" class="mt-4 px-4 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Express Interest</button>
                   </div>
                 `).join('')}
               </div>
@@ -7284,8 +7003,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 class="text-2xl font-extrabold text-[#0F172A]">Events & Meetups</h1>
-                  <p class="text-sm text-[#64748B]">Discover conferences, summits, workshops and business events organised by external organisations.</p>
-                  <p class="text-xs text-[#64748B] mt-2">VEIS is an information and discovery platform. Registration, tickets and participation are managed by each event organiser.</p>
+                  <p class="text-sm text-[#64748B]">Official founder gatherings, summits, and hybrid workshops published by VEIS Admin.</p>
                 </div>
                 ${adminMode ? `
                   <button type="button" data-action="open-publish-event" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#2255D6] hover:bg-[#1B46B8] text-white text-xs font-bold shadow-xs transition">
@@ -7304,7 +7022,11 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                     <h2 class="text-base font-extrabold text-[#0F172A] mt-3">${escapeHtml(ev.title)}</h2>
                     <p class="text-xs font-semibold text-[#64748B] mt-0.5">${escapeHtml(ev.location)}</p>
                     <p class="text-xs text-[#475569] mt-2.5 leading-relaxed">${escapeHtml(ev.description)}</p>
-                    ${getExternalListingUrl(ev) ? `<a href="${escapeHtml(getExternalListingUrl(ev))}" target="_blank" rel="noopener noreferrer" class="mt-4 inline-flex items-center px-4 py-2 rounded-xl bg-[#2255D6] text-white text-xs font-bold hover:bg-[#1B46B8]">Register on Organiser Website ↗</a>` : `<span class="mt-4 inline-flex px-4 py-2 rounded-xl bg-slate-100 text-slate-500 text-xs font-semibold">Registration link not available</span>`}
+                    <button type="button" data-action="toggle-event-rsvp" data-id="${escapeHtml(ev.id)}" class="mt-4 px-4 py-2 rounded-xl text-xs font-bold transition ${
+                      ev.rsvped ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-[#2255D6] text-white hover:bg-[#1B46B8]'
+                    }">
+                      ${ev.rsvped ? 'RSVP Confirmed ✓' : 'RSVP Now'}
+                    </button>
                   </div>
                 `).join('')}
               </div>
@@ -7714,7 +7436,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
 
       function renderApp() {
         // Prevent restored or stale member routes from rendering after a session ends.
-        if (!state.currentUser && !['home', 'public-profile'].includes(state.currentRoute)) {
+        if (!state.currentUser && state.currentRoute !== 'home') {
           state.currentRoute = 'home';
           state.routeParam = null;
         }
@@ -7797,9 +7519,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               await loadVEISGroupDetail(groupId);
             }, 0);
           }
-        }
-        else if (route === 'public-profile') {
-          container.innerHTML = renderPublicProfileView();
         }
         else if (route === 'home') {
           container.innerHTML = renderHomeView();
@@ -8298,7 +8017,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
       function showPublishFinanceModal(kind) {
         if (!isUserAdmin()) { showToast('Only VEIS Admins can add business loans, funding and grants.'); return; }
         const isLoan = kind === 'loan';
-        openModal(`<div><div class="flex items-center justify-between mb-4"><div><h2 class="text-lg font-extrabold">${isLoan ? 'Add Business Loan' : 'Add Funding / Grant'}</h2><p class="text-xs text-[#64748B]">Only VEIS Admins can publish these listings.</p></div><button type="button" data-action="close-modal" class="p-1.5">✕</button></div><form id="adminFinanceForm" data-kind="${kind}" class="space-y-3"><input id="financeTitle" required placeholder="Listing title" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><input id="financeProvider" required placeholder="Provider / institution" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><div class="grid grid-cols-2 gap-2"><input id="financeAmount" required placeholder="Amount / funding range" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><input id="financeType" placeholder="Type (e.g. SME loan / Grant)" class="w-full px-3 py-2.5 border rounded-xl text-sm"/></div><textarea id="financeDescription" required rows="3" placeholder="Description and eligibility details" class="w-full px-3 py-2.5 border rounded-xl text-sm"></textarea><input id="financeExternalUrl" type="url" required placeholder="Official provider application URL (https://...)" class="w-full px-3 py-2.5 border rounded-xl text-sm"/>${!isLoan ? '<div><label class="block text-xs font-bold text-[#334155] mb-1">Application closing date</label><input id="financeClosingDate" type="date" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><label class="mt-2 flex items-center gap-2 text-xs text-[#475569]"><input id="financeRolling" type="checkbox"/> Open-ended / rolling programme (does not expire)</label></div>' : ''}<div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Publish Listing</button></div></form></div>`);
+        openModal(`<div><div class="flex items-center justify-between mb-4"><div><h2 class="text-lg font-extrabold">${isLoan ? 'Add Business Loan' : 'Add Funding / Grant'}</h2><p class="text-xs text-[#64748B]">Only VEIS Admins can publish these listings.</p></div><button type="button" data-action="close-modal" class="p-1.5">✕</button></div><form id="adminFinanceForm" data-kind="${kind}" class="space-y-3"><input id="financeTitle" required placeholder="Listing title" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><input id="financeProvider" required placeholder="Provider / institution" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><div class="grid grid-cols-2 gap-2"><input id="financeAmount" required placeholder="Amount / funding range" class="w-full px-3 py-2.5 border rounded-xl text-sm"/><input id="financeType" placeholder="Type (e.g. SME loan / Grant)" class="w-full px-3 py-2.5 border rounded-xl text-sm"/></div><textarea id="financeDescription" required rows="3" placeholder="Description and eligibility details" class="w-full px-3 py-2.5 border rounded-xl text-sm"></textarea><div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-[#2255D6] text-white text-xs font-bold">Publish Listing</button></div></form></div>`);
       }
 
       function showPublishOpportunityModal(defaultType = 'Opportunity') {
@@ -8337,16 +8056,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
                   <input id="oppBadgeInput" type="text" value="Open Opportunity" class="w-full px-3.5 py-2 rounded-xl border border-[#E2E8F0] text-xs" />
                 </div>
               ` : ''}
-              ${isEvent ? `
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3"><div><label class="block text-xs font-bold text-[#334155] mb-1">Event end date (optional)</label><input id="oppEventEndDateInput" type="date" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm" /></div></div>
-              ` : `
-                <div><label class="block text-xs font-bold text-[#334155] mb-1">Application closing date</label><input id="oppClosingDateInput" type="date" class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm"/><label class="mt-2 flex items-center gap-2 text-xs text-[#475569]"><input id="oppRollingInput" type="checkbox"/> Open-ended / rolling opportunity (does not expire)</label></div>
-              `}
-              <div>
-                <label class="block text-xs font-bold text-[#334155] mb-1">Official Website / Registration / Application URL *</label>
-                <input id="oppExternalUrlInput" type="url" required placeholder="https://official-organisation-website.com/..." class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm" />
-                <p class="text-[11px] text-[#64748B] mt-1">This is where visitors will go when they click the button on VEIS.</p>
-              </div>
               <div>
                 <label class="block text-xs font-bold text-[#334155] mb-1">Full Description *</label>
                 <textarea id="oppDescInput" rows="3" required placeholder="Provide details, eligibility criteria, and next steps..." class="w-full px-3.5 py-2.5 rounded-xl border border-[#E2E8F0] text-sm"></textarea>
@@ -9341,10 +9050,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               </div>
 
               <section class="pt-3 border-t border-[#E6ECF5] space-y-3">
-                <div class="flex items-start gap-3 rounded-xl border border-blue-100 bg-blue-50/70 p-3">
-                  <input id="editPublicProfileEnabled" type="checkbox" class="mt-0.5 h-4 w-4 accent-blue-600" ${u.publicProfileEnabled !== false ? 'checked' : ''} />
-                  <div><label for="editPublicProfileEnabled" class="block text-xs font-extrabold text-[#0F172A]">Make my VEIS profile publicly accessible</label><p class="mt-1 text-[11px] text-[#475569]">When enabled, anyone with your VEIS profile link can view the public information you choose to display, without signing in. Private account information stays protected.</p></div>
-                </div>
                 <div>
                   <h3 class="text-sm font-extrabold text-[#0F172A]">Additional Business Information</h3>
                   <p class="text-[11px] text-[#64748B] mt-1">Add the business details you want displayed on your VEIS profile. Leave any field blank if you do not want it displayed.</p>
@@ -9951,7 +9656,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
 
       function navigateTo(route, param = null) {
         // Public visitors may browse Home. Every other application route requires sign-in.
-        if (!state.currentUser && !['home', 'public-profile'].includes(route)) {
+        if (!state.currentUser && route !== 'home') {
           showAuthModal('login');
           return;
         }
@@ -10032,41 +9737,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         if (!actionTarget) return;
 
         const action = actionTarget.getAttribute('data-action');
-
-        if (action === 'copy-public-profile-link' || action === 'share-own-profile') {
-          await shareVEISPublicProfile();
-          return;
-        }
-
-        if (action === 'show-public-profile-qr') {
-          showVEISProfileQR();
-          return;
-        }
-
-        if (action === 'download-profile-qr') {
-          const canvas = document.getElementById('veisProfileQrCanvas');
-          if (!canvas || canvas.classList.contains('hidden')) {
-            showToast('The QR code is not ready to download yet.');
-            return;
-          }
-          const downloadLink = document.createElement('a');
-          downloadLink.href = canvas.toDataURL('image/png');
-          downloadLink.download = 'VEIS-Business-Profile-QR.png';
-          document.body.appendChild(downloadLink);
-          downloadLink.click();
-          downloadLink.remove();
-          return;
-        }
-
-        if (action === 'discover-business') {
-          discoverVEISBusiness();
-          return;
-        }
-
-        if (action === 'enable-shake-discovery') {
-          await enableVEISShakeDiscovery();
-          return;
-        }
 
         if (action === 'add-business-licence') {
           const list = document.getElementById('businessLicenceEditorList');
@@ -10266,13 +9936,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         } else if (action === 'delete-grant') {
           if (!isUserAdmin()) return;
           const id = actionTarget.getAttribute('data-id');
-          try {
-            if (supabaseClient && /^[0-9a-f-]{36}$/i.test(id)) {
-              const { error } = await supabaseClient.from('opportunities').delete().eq('id', id);
-              if (error) throw error;
-            }
-            state.grants = state.grants.filter(x => x.id !== id); saveState(); renderApp(); showToast('Funding / grant listing deleted.');
-          } catch (error) { showToast(error.message || 'Could not delete funding listing.'); }
+          state.grants = state.grants.filter(x => x.id !== id); saveState(); renderApp(); showToast('Funding / grant listing deleted.');
         } else if (action === 'delete-loan') {
           if (!isUserAdmin()) return;
           const id = actionTarget.getAttribute('data-id');
@@ -12046,9 +11710,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
             if (!supabaseClient || !state.currentUser?.id) throw new Error('Connect to VEIS before publishing so this item can be shared across devices.');
             const isEvent = kind === 'event';
             const badge = document.getElementById('oppBadgeInput')?.value.trim() || 'Open Opportunity';
-            const closingDate = document.getElementById('oppClosingDateInput')?.value || null;
-            const rollingOpportunity = !!document.getElementById('oppRollingInput')?.checked;
-            if (!isEvent && !closingDate && !rollingOpportunity) throw new Error('Add an application closing date or select the open-ended / rolling option.');
             const payload = {
               created_by: state.currentUser.id,
               item_type: isEvent ? 'event' : 'opportunity',
@@ -12058,12 +11719,8 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               org_name: isEvent ? 'VEIS Event' : orgOrDate,
               badge: isEvent ? 'Official Event' : badge,
               event_date: isEvent ? orgOrDate : '',
-              event_end_date: isEvent ? (document.getElementById('oppEventEndDateInput')?.value || null) : null,
-              closing_date: isEvent ? null : closingDate,
-              is_rolling: isEvent ? false : rollingOpportunity,
               location,
-              description,
-              external_url: document.getElementById('oppExternalUrlInput')?.value.trim() || null
+              description
             };
             const { data: savedItem, error } = await supabaseClient
               .from('opportunities')
@@ -12072,9 +11729,9 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               .single();
             if (error) throw error;
             if (isEvent) {
-              state.events.unshift({ id: savedItem.id, title: savedItem.title, date: savedItem.event_date || '', location: savedItem.location || '', rsvped: false, description: savedItem.description || '', externalUrl: savedItem.external_url || '' });
+              state.events.unshift({ id: savedItem.id, title: savedItem.title, date: savedItem.event_date || '', location: savedItem.location || '', rsvped: false, description: savedItem.description || '' });
             } else {
-              state.opportunities.unshift({ id: savedItem.id, title: savedItem.title, org: savedItem.organization || savedItem.org_name || 'VEIS Partner', badge: savedItem.badge || 'Open Opportunity', location: savedItem.location || '', description: savedItem.description || '', externalUrl: savedItem.external_url || '' });
+              state.opportunities.unshift({ id: savedItem.id, title: savedItem.title, org: savedItem.organization || savedItem.org_name || 'VEIS Partner', badge: savedItem.badge || 'Open Opportunity', location: savedItem.location || '', description: savedItem.description || '' });
             }
             saveState();
             closeModal();
@@ -12091,21 +11748,9 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           e.preventDefault();
           if (!isUserAdmin()) return;
           const kind = e.target.getAttribute('data-kind');
-          const item = { id: (kind === 'loan' ? 'loan-' : 'grant-') + Date.now(), title: document.getElementById('financeTitle')?.value.trim() || '', provider: document.getElementById('financeProvider')?.value.trim() || '', amount: document.getElementById('financeAmount')?.value.trim() || '', type: document.getElementById('financeType')?.value.trim() || (kind === 'loan' ? 'Business Loan' : 'Funding / Grant'), description: document.getElementById('financeDescription')?.value.trim() || '', externalUrl: document.getElementById('financeExternalUrl')?.value.trim() || '' };
-          if (kind === 'loan') { state.businessLoans = state.businessLoans || []; state.businessLoans.unshift(item); }
-          else {
-            try {
-              if (!supabaseClient || !state.currentUser?.id) throw new Error('Connect to VEIS before publishing a shared funding listing.');
-              const closingDate = document.getElementById('financeClosingDate')?.value || null;
-              const rolling = !!document.getElementById('financeRolling')?.checked;
-              if (!closingDate && !rolling) throw new Error('Add an application closing date or select the rolling programme option.');
-              const { data: savedGrant, error } = await supabaseClient.from('opportunities').insert({ created_by: state.currentUser.id, item_type: 'funding', record_type: 'funding', title: item.title, organization: item.provider, org_name: item.provider, badge: item.amount + ' • ' + item.type, description: item.description, external_url: item.externalUrl, closing_date: closingDate, is_rolling: rolling, event_date: '', location: 'Online / Provider website' }).select('*').single();
-              if (error) throw error;
-              state.grants = (state.grants || []).filter(g => g.id !== 'grant-1');
-              state.grants.unshift({ id: savedGrant.id, ...item, deadline: closingDate || 'Rolling' });
-            } catch (err) { showToast(err.message || 'Could not publish funding listing.'); return; }
-          }
-          saveState(); closeModal(); renderApp(); showToast(kind === 'loan' ? 'Business loan published.' : 'Funding / grant published and shared across VEIS.'); return;
+          const item = { id: (kind === 'loan' ? 'loan-' : 'grant-') + Date.now(), title: document.getElementById('financeTitle')?.value.trim() || '', provider: document.getElementById('financeProvider')?.value.trim() || '', amount: document.getElementById('financeAmount')?.value.trim() || '', type: document.getElementById('financeType')?.value.trim() || (kind === 'loan' ? 'Business Loan' : 'Funding / Grant'), description: document.getElementById('financeDescription')?.value.trim() || '' };
+          if (kind === 'loan') state.businessLoans = state.businessLoans || [], state.businessLoans.unshift(item); else state.grants.unshift({ ...item, deadline: 'See provider for details' });
+          saveState(); closeModal(); renderApp(); showToast(kind === 'loan' ? 'Business loan published.' : 'Funding / grant published.'); return;
         }
 
         if (e.target.id === 'publishBusinessPlanForm') {
@@ -12622,7 +12267,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
           state.currentUser.birthdayVisibility = document.getElementById('editBirthdayVisibility')?.value || 'full';
           state.currentUser.businessAnniversary = document.getElementById('editBizAnniversaryInput')?.value || '';
           state.currentUser.bio = document.getElementById('editBioInput')?.value.trim() || '';
-          state.currentUser.publicProfileEnabled = !!document.getElementById('editPublicProfileEnabled')?.checked;
           state.currentUser.businessName = document.getElementById('editBusinessName')?.value.trim() || '';
           state.currentUser.businessRegistrationNumber = document.getElementById('editBusinessRegistrationNumber')?.value.trim() || '';
           state.currentUser.businessTaxNumber = document.getElementById('editBusinessTaxNumber')?.value.trim() || '';
@@ -12662,8 +12306,7 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
               business_registration_number: state.currentUser.businessRegistrationNumber,
               business_tax_number: state.currentUser.businessTaxNumber,
               business_vat_number: state.currentUser.businessVatNumber,
-              business_licences: state.currentUser.businessLicences,
-              public_profile_enabled: state.currentUser.publicProfileEnabled
+              business_licences: state.currentUser.businessLicences
             }).eq('id', state.currentUser.id);
 
             if (profileUpdateError) {
@@ -12936,13 +12579,6 @@ const VEIS_WEALTH_ILLUSTRATIONS = {"entrepreneur":{"1":"data:image/jpeg;base64,/
         try {
           window.__veisDiscoveryPopupPending = true;
           runDailyBotWisdomScheduler();
-          const publicProfileId = new URLSearchParams(location.search).get('profile');
-          if (publicProfileId) {
-            state.currentRoute = 'public-profile';
-            state.routeParam = publicProfileId;
-            window.__veisPublicProfileLoading = true;
-            window.setTimeout(() => loadVEISPublicProfile(publicProfileId), 0);
-          }
           const deepLink = String(location.hash || '');
           if (deepLink.startsWith('#live-')) { const id = deepLink.slice(6); setTimeout(() => enterFullScreenLiveRoom(id, false), 250); }
           else if (deepLink.startsWith('#webinar-')) { const id = deepLink.slice(8); setTimeout(() => enterFullScreenWebinarTheatre(id), 250); }
